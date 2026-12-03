@@ -2,7 +2,8 @@
 
 One way: FUOPS creates, renames and deletes events. Deleting the event in that
 calendar cancels the plan, but only when the calendar is available, the fetch
-worked, and the event was missing in two checks in a row. A changed event time is
+worked, and the event is still missing in a check at least 4 minutes after it was
+first missed (two checks, 5 minutes apart). A changed event time is
 not applied (the plan keeps its time); the user gets a notification instead.
 """
 
@@ -25,7 +26,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
 from .calendar import event_description, event_title
-from .const import EVENT_DURATION, MIRROR_CHECK_INTERVAL, MIRROR_MISSING_CHECKS
+from .const import EVENT_DURATION, MIRROR_CHECK_INTERVAL, MIRROR_CONFIRM_AFTER
 from .models import Plan
 from .notifier import NoticeKind, format_time
 
@@ -59,7 +60,7 @@ class CalendarMirror:
         self.manager = manager
         self.hass = manager.hass
         self.entity_id = entity_id
-        self._missing: dict[str, int] = {}
+        self._missing_since: dict[str, datetime] = {}
         self._time_warned: set[str] = set()
 
     def _entity(self) -> CalendarEntity:
@@ -144,9 +145,11 @@ class CalendarMirror:
                 continue
             event = next((event for event in events if event.uid == uid), None)
             if event is None:
-                self._missing[uid] = self._missing.get(uid, 0) + 1
-                if self._missing[uid] >= MIRROR_MISSING_CHECKS:
-                    self._missing.pop(uid, None)
+                # Cancel only when a later check, at least one interval minus a
+                # minute after the first, still misses the event.
+                first = self._missing_since.setdefault(uid, dt_util.utcnow())
+                if dt_util.utcnow() - first >= MIRROR_CONFIRM_AFTER:
+                    self._missing_since.pop(uid, None)
                     await self.manager.async_cancel(
                         plan.plan_id,
                         self.manager.notifier.text("reason_calendar_deleted"),
@@ -154,7 +157,7 @@ class CalendarMirror:
                         from_calendar=True,
                     )
                 continue
-            self._missing.pop(uid, None)
+            self._missing_since.pop(uid, None)
             start = event.start
             if (
                 isinstance(start, datetime)

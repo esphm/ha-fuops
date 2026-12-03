@@ -26,6 +26,13 @@ All notable changes to this project are documented in this file. The project use
 - Plans follow entity renames; a removed entity raises a Repairs issue that can
   cancel the plan. Diagnostics with redacted plans.
 - Setup, reconfigure and options flows.
+- Voice tools `fuops__schedule`, `fuops__list` and `fuops__cancel` for any
+  conversation agent with the Assist API, plus a prompt line that sends every
+  delayed or future request to FUOPS. Only entities exposed to Assist can be
+  planned, listed or cancelled by voice.
+- Option (default on) that sends "<command> om <delay>" requests to the AI agent
+  when the pipeline prefers local commands, instead of Home Assistant's built-in
+  timer. Pipelines with the built-in agent keep the built-in timer.
 - Brand icon and logo (`brand/`), rendered from `brand-src/` with
   `scripts/render-brand.py`.
 

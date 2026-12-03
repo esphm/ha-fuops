@@ -69,7 +69,8 @@ SENT_ONLY_DOMAINS: Final = frozenset(
 MIN_LEAD_TIME: Final = timedelta(seconds=30)
 ACTION_TIMEOUT: Final = 60
 MIRROR_CHECK_INTERVAL: Final = timedelta(minutes=5)
-MIRROR_MISSING_CHECKS: Final = 2
+# A deleted event must still be missing this long after it was first missed.
+MIRROR_CONFIRM_AFTER: Final = MIRROR_CHECK_INTERVAL - timedelta(minutes=1)
 EVENT_DURATION: Final = timedelta(minutes=15)
 CLEANUP_INTERVAL: Final = timedelta(hours=1)
 MAX_SENSOR_PLANS: Final = 20

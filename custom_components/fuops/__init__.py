@@ -18,6 +18,8 @@ from .const import (
     CALENDAR_MODE_MIRROR,
     CONF_CALENDAR_ENTITY,
     CONF_CALENDAR_MODE,
+    CONF_ROUTE_DELAYED,
+    DEFAULT_ROUTE_DELAYED,
     DOMAIN,
     MIN_HA_VERSION,
     NOTIFICATION_PREFIX,
@@ -25,6 +27,7 @@ from .const import (
 from .manager import FuopsManager
 from .mirror import CalendarMirror
 from .notifier import Notifier
+from .route import async_setup_routing
 from .services import async_setup_services
 from .store import PlanStore
 
@@ -88,6 +91,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: FuopsConfigEntry) -> Non
             translation_domain=DOMAIN, translation_key="store_too_new"
         ) from err
     await hass.config_entries.async_forward_entry_setups(entry, platforms_for(entry))
+    if entry.options.get(CONF_ROUTE_DELAYED, DEFAULT_ROUTE_DELAYED) and (
+        unsub := await async_setup_routing(hass, manager)
+    ):
+        entry.async_on_unload(unsub)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: FuopsConfigEntry) -> None:
