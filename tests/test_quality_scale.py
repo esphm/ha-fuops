@@ -91,3 +91,12 @@ def test_status_is_valid(rule: str) -> None:
     if _status(value) == "exempt":
         assert isinstance(value, dict)
         assert value.get("comment"), f"{rule}: an exemption needs a reason"
+
+
+@pytest.mark.parametrize("rule", sorted(BRONZE | SILVER))
+def test_silver_is_complete(rule: str) -> None:
+    assert _status(_rules()[rule]) in {"done", "exempt"}
+
+
+def test_nothing_left_to_do() -> None:
+    assert [rule for rule, value in _rules().items() if _status(value) == "todo"] == []
