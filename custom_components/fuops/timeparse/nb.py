@@ -528,6 +528,8 @@ class _Scanner:
         if word == "neste":
             next_week = True
             offset = 1
+        elif word == "førstkommende":
+            offset = 1
         weekday_word = self.peek(offset)
         if weekday_word not in WEEKDAYS:
             return False
@@ -781,7 +783,13 @@ class NorwegianParser:
 
         day = phrase.day
         if day is None and phrase.part_implies_today:
-            night_after_midnight = phrase.part is PartOfDay.NIGHT and wall.hour < 9
+            # "i natt" before 09:00 is the coming night, unless it is already
+            # that night (said between midnight and 06:00).
+            night_after_midnight = (
+                phrase.part is PartOfDay.NIGHT
+                and wall.hour < 9
+                and now.time() >= time(6, 0)
+            )
             day = Day(DayKind.TOMORROW if night_after_midnight else DayKind.TODAY)
             if day.kind is DayKind.TODAY and at(today) <= now:
                 raise TimeParseError(

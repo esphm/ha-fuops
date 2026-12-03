@@ -20,6 +20,7 @@ from custom_components.fuops.timeparse import (
 )
 
 NOW = "2026-12-03T15:44:00+01:00"
+AFTER_MIDNIGHT = "2026-12-04T00:02:00+01:00"
 
 DAY = Assumption.DAYTIME_RULE
 POD = Assumption.PART_OF_DAY
@@ -202,6 +203,7 @@ CASES: list[Case] = [
     Case("neste fredag kl 16", "2026-12-11T16:00:00+01:00"),
     Case("neste mandag kl 8", "2026-12-07T08:00:00+01:00"),
     Case("neste torsdag kl 16", "2026-12-10T16:00:00+01:00"),
+    Case("førstkommende fredag kl 16", "2026-12-04T16:00:00+01:00"),
     Case("i morgen fredag kl 16", "2026-12-04T16:00:00+01:00"),
     Case("i morgen lørdag kl 16", E.WEEKDAY_MISMATCH),
     Case("på lørdag", E.NO_TIME),
@@ -315,6 +317,19 @@ CASES: list[Case] = [
     Case("halv tretti", E.INVALID_TIME),
     Case("i ettermiddag kl 2", E.TODAY_PASSED),
     Case("2026-13-45T10:00", E.INVALID_DATE),
+    # --- Just after midnight (Friday 2026-12-04 00:02) ---------------------------
+    Case("om 1 time", "2026-12-04T01:02:00+01:00", kind=REL, now=AFTER_MIDNIGHT),
+    Case("om et kvarter", "2026-12-04T00:17:00+01:00", kind=REL, now=AFTER_MIDNIGHT),
+    Case("fredag kl 16", "2026-12-04T16:00:00+01:00", now=AFTER_MIDNIGHT),
+    Case("førstkommende fredag kl 16", "2026-12-04T16:00:00+01:00", now=AFTER_MIDNIGHT),
+    Case("neste fredag kl 16", "2026-12-11T16:00:00+01:00", now=AFTER_MIDNIGHT),
+    Case("i dag kl 16", "2026-12-04T16:00:00+01:00", now=AFTER_MIDNIGHT),
+    Case("i morgen kl 8", "2026-12-05T08:00:00+01:00", now=AFTER_MIDNIGHT),
+    Case("halv fire", "2026-12-04T15:30:00+01:00", (DAY, TODAY), now=AFTER_MIDNIGHT),
+    Case("i natt kl 3", "2026-12-04T03:00:00+01:00", (POD,), now=AFTER_MIDNIGHT),
+    Case("midnatt", "2026-12-05T00:00:00+01:00", (TOMORROW,), now=AFTER_MIDNIGHT),
+    Case("i natt kl 3", E.TODAY_PASSED, now="2026-12-04T04:00:00+01:00"),
+    Case("i natt kl 11", "2026-12-04T23:00:00+01:00", (POD,), now=AFTER_MIDNIGHT),
     # --- More forms that must work ----------------------------------------------
     Case("tredje desember kl 16", "2026-12-03T16:00:00+01:00"),
     Case("tjuende desember kl 16", "2026-12-20T16:00:00+01:00"),
