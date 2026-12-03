@@ -1,0 +1,15 @@
+{
+  "domain": "fuops",
+  "name": "FUOPS – Planned Actions",
+  "categories": ["ai_voice.voice_assistants", "helpers"],
+  "codeowners": ["@esphm"],
+  "config_flow": true,
+  "dependencies": ["conversation", "intent", "llm", "persistent_notification"],
+  "documentation": "https://github.com/esphm/ha-fuops",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/esphm/ha-fuops/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

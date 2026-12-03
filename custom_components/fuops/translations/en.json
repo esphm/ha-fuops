@@ -1,0 +1,10 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up FUOPS – Planned Actions",
+        "description": "Schedule any Home Assistant action for a future time, by voice or with an action."
+      }
+    }
+  }
+}

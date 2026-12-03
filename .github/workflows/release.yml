@@ -1,0 +1,28 @@
+name: Release check
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  version:
+    name: Tag matches manifest version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Compare versions
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          manifest=$(python3 -c "import json; print(json.load(open('custom_components/fuops/manifest.json'))['version'])")
+          if [ -n "$TAG" ] && [ "v$manifest" != "$TAG" ]; then
+            echo "::error::Release tag $TAG does not match manifest version v$manifest"
+            exit 1
+          fi
+          echo "Manifest version $manifest"

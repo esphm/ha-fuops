@@ -1,0 +1,41 @@
+name: Bug report
+description: Something does not work as described.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you asked for (the exact phrase or action call), what you expected, and what happened.
+    validations:
+      required: true
+  - type: input
+    id: fuops-version
+    attributes:
+      label: FUOPS version
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: ha-version
+    attributes:
+      label: Home Assistant version
+      placeholder: 2026.12.0
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Conversation agent and pipeline language
+      description: For example "OpenAI, nb-NO, prefer local commands on".
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Settings → Devices & services → FUOPS → ⋮ → Download diagnostics. Plans are redacted. Drag the file here.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant lines from the Home Assistant log (enable debug logging for FUOPS first).
+      render: text

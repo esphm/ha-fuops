@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Run the CI checks locally in a container, so nothing is installed on the host.
+#
+#   scripts/dev            ruff, mypy and pytest with coverage
+#   scripts/dev test ...   pytest with extra arguments
+#   scripts/dev lint       ruff and mypy only
+#   scripts/dev hassfest   Home Assistant's hassfest validation
+#   scripts/dev shell      a shell in the dev container
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+image="ha-fuops-dev:$(sha256sum requirements_test.txt scripts/Dockerfile.dev | sha256sum | cut -c1-12)"
+
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  docker build -q -t "$image" -f scripts/Dockerfile.dev . >/dev/null
+fi
+
+run() {
+  docker run --rm -t -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" "$image" "$@"
+}
+
+lint() {
+  run ruff check custom_components tests
+  run ruff format --check custom_components tests
+  run mypy
+}
+
+case "${1:-all}" in
+  all)
+    lint
+    run pytest --cov --cov-report=term-missing
+    ;;
+  lint) lint ;;
+  test)
+    shift
+    run pytest "$@"
+    ;;
+  fmt) run ruff format custom_components tests && run ruff check --fix custom_components tests ;;
+  hassfest)
+    docker run --rm -v "$PWD:/github/workspace" ghcr.io/home-assistant/hassfest
+    ;;
+  shell) docker run --rm -it -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" "$image" bash ;;
+  *)
+    echo "unknown command: $1" >&2
+    exit 2
+    ;;
+esac

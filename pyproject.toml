@@ -1,0 +1,74 @@
+[project]
+name = "ha-fuops"
+version = "0.1.0"
+description = "FUOPS – Planned Actions: schedule any Home Assistant action for a future time, by voice."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.14.2"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Let Home Assistant install its httpx alias before respx is imported.
+addopts = "-p no:respx --strict-markers"
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["custom_components/fuops"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 88
+
+[tool.ruff.lint]
+select = [
+  "A", "ASYNC", "B", "BLE", "C4", "D", "DTZ", "E", "F", "FBT", "G", "I", "LOG", "N",
+  "PERF", "PGH", "PIE", "PL", "PT", "PTH", "RET", "RSE", "RUF", "S", "SIM", "SLF",
+  "T20", "TC", "TRY", "UP", "W",
+]
+ignore = [
+  "D202",    # blank line after docstring, as in HA core
+  "D203",    # conflicts with D211
+  "D213",    # conflicts with D212
+  "PLR0911", # many returns are clearer in parsers and validators
+  "PLR0912",
+  "PLR0913",
+  "PLR2004", # magic values: times and limits read better inline
+  "TC001", "TC002", "TC003", # runtime imports, as in HA core
+  "TRY003",
+  "RUF001", "RUF002", "RUF003", # the display name uses an en dash
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "S101", "SLF001", "PLR0915", "FBT"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"voluptuous".msg = "use probatio instead"
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+known-first-party = ["custom_components.fuops"]
+combine-as-imports = true
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+warn_unreachable = true
+enable_error_code = ["ignore-without-code", "redundant-self", "truthy-iterable"]
+packages = ["custom_components.fuops", "tests"]
+
+[[tool.mypy.overrides]]
+module = "pytest_homeassistant.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_decorators = false

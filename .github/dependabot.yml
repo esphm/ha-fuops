@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # pytest-homeassistant is pinned to the minimum supported Home Assistant on
+  # purpose; CI tests the newest release separately. Raise it by hand together
+  # with "homeassistant" in hacs.json.
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: pytest-homeassistant
+    groups:
+      dev-tools:
+        patterns: ["*"]
