@@ -47,9 +47,6 @@ class Assumption(StrEnum):
     NEXT_YEAR = "next_year"
     """A date without a year has passed this year, so next year."""
 
-    WHOLE_HOUR = "whole_hour"
-    """A clock time without minutes means minute 0."""
-
     DST_GAP = "dst_gap"
     """The wall time does not exist (spring forward), moved to the next valid minute."""
 

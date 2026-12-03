@@ -11,6 +11,7 @@ from .base import (
     TimeParseError,
     TimeParser,
 )
+from .nb import NorwegianParser
 
 __all__ = [
     "Assumption",
@@ -30,6 +31,9 @@ _PARSERS: dict[str, TimeParser] = {}
 def _register(parser: TimeParser) -> None:
     for code in (parser.language, *parser.aliases):
         _PARSERS[code] = parser
+
+
+_register(NorwegianParser())
 
 
 def supported_languages() -> list[str]:
