@@ -214,3 +214,26 @@ async def test_utterance_is_kept(
         )
     plan = manager.plans[str(result.data["plan_id"])]
     assert plan.utterance == "slå på varmepumpa om 15 minutter"
+
+
+async def test_tool_schemas_convert_for_agents(
+    hass: HomeAssistant, manager: FuopsManager, llm_context: llm.LLMContext
+) -> None:
+    """Agents turn tool parameters into OpenAPI, like the OpenRouter agent does."""
+    import probatio
+
+    api = await llm.async_get_api(hass, llm.LLM_API_ASSIST, llm_context)
+    for tool in api.tools:
+        if not tool.name.startswith("fuops__"):
+            continue
+        schema = probatio.to_openapi(
+            tool.parameters,
+            custom_serializer=api.custom_serializer,
+            openapi_version="3.1.0",
+        )
+        assert schema["type"] == "object"
+        if tool.name == "fuops__schedule":
+            assert schema["required"] == ["when", "action"]
+            assert schema["properties"]["data"]["type"] == "object"
+            assert schema["properties"]["domain"]["type"] == "array"
+            assert "exactly as said" in schema["properties"]["when"]["description"]
