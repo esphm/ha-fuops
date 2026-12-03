@@ -727,7 +727,7 @@ class NorwegianParser:
             raise TimeParseError(
                 ParseErrorReason.INVALID_DATE,
                 f"{raw} is not a valid date and time",
-                text=raw,
+                date=raw,
             ) from err
         assumptions: list[Assumption] = []
         if value.tzinfo is None:
@@ -752,7 +752,9 @@ class NorwegianParser:
         if phrase.delay is not None:
             if phrase.delay <= timedelta(0):
                 raise TimeParseError(
-                    ParseErrorReason.INVALID_TIME, "The delay must be longer than zero"
+                    ParseErrorReason.INVALID_TIME,
+                    "The delay must be longer than zero",
+                    time="0",
                 )
             others = phrase.day or phrase.weekday is not None or phrase.part
             if clock is None and not others:

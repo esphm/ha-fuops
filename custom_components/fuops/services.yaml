@@ -1,0 +1,57 @@
+schedule:
+  target:
+    entity: {}
+  fields:
+    when:
+      required: true
+      example: "i morgen klokka halv fire"
+      selector:
+        text:
+    action:
+      required: true
+      example: "climate.set_hvac_mode"
+      selector:
+        text:
+    data:
+      example: '{"hvac_mode": "heat"}'
+      selector:
+        object:
+    language:
+      example: "nb"
+      selector:
+        text:
+
+cancel:
+  fields:
+    plan_id:
+      example: "01JF2X3Y4Z5A6B7C8D9E0F1G2H"
+      selector:
+        text:
+    entity_id:
+      selector:
+        entity:
+
+list:
+  fields:
+    entity_id:
+      selector:
+        entity:
+
+parse_time:
+  fields:
+    when:
+      required: true
+      example: "på torsdag 24. desember klokken 16"
+      selector:
+        text:
+    language:
+      example: "nb"
+      selector:
+        text:
+
+run_now:
+  fields:
+    plan_id:
+      required: true
+      selector:
+        text:

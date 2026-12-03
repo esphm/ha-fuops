@@ -12,6 +12,20 @@ All notable changes to this project are documented in this file. The project use
   latest Home Assistant), quality scale tracker, docs skeleton.
 - Norwegian (nb) time parser with a table of 200+ cases (DST, year rollover,
   leap day, weekday/date checks, speech-to-text variants, daytime rule).
+- Plans: versioned store written on every change, timers rebuilt at startup,
+  grace period, `running` → `unknown` after a restart (a plan runs at most once).
+- Checks when a plan is made: action exists, is allowed and targets entities, the
+  target fits the action's filter, the data passes the action's own schema, and
+  options and ranges fit the entity's current capabilities. Blocked-actions list.
+- Running as the requesting user, result check (default 30 s), retries (default
+  1, 5 and 15 minutes), one persistent notification per plan, logbook events.
+- Actions `fuops.schedule`, `fuops.cancel`, `fuops.list`, `fuops.parse_time` and
+  `fuops.run_now`; sensors for active plans and the next plan.
+- Own calendar (deleting an event cancels the plan) or mirroring into an
+  existing calendar with a two-check safeguard.
+- Plans follow entity renames; a removed entity raises a Repairs issue that can
+  cancel the plan. Diagnostics with redacted plans.
+- Setup, reconfigure and options flows.
 - Brand icon and logo (`brand/`), rendered from `brand-src/` with
   `scripts/render-brand.py`.
 

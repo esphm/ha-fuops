@@ -1,0 +1,34 @@
+{
+  "entity": {
+    "calendar": {
+      "planned_actions": {
+        "default": "mdi:calendar-clock"
+      }
+    },
+    "sensor": {
+      "active_plans": {
+        "default": "mdi:timer-sand"
+      },
+      "next_plan": {
+        "default": "mdi:timer-outline"
+      }
+    }
+  },
+  "services": {
+    "schedule": {
+      "service": "mdi:calendar-plus"
+    },
+    "cancel": {
+      "service": "mdi:calendar-remove"
+    },
+    "list": {
+      "service": "mdi:format-list-bulleted"
+    },
+    "parse_time": {
+      "service": "mdi:clock-check-outline"
+    },
+    "run_now": {
+      "service": "mdi:play"
+    }
+  }
+}

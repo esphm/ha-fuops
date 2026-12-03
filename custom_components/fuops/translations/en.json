@@ -2,9 +2,348 @@
   "config": {
     "step": {
       "user": {
-        "title": "Set up FUOPS – Planned Actions",
-        "description": "Schedule any Home Assistant action for a future time, by voice or with an action."
+        "title": "Where should planned actions be shown?",
+        "description": "FUOPS shows every planned action as a calendar event. Deleting the event cancels the plan.",
+        "menu_options": {
+          "own": "Create a FUOPS calendar",
+          "mirror": "Use a calendar I already have"
+        },
+        "menu_option_descriptions": {
+          "own": "A new calendar that only FUOPS writes to.",
+          "mirror": "For example a local, Google or CalDAV calendar that can create and delete events."
+        }
+      },
+      "own": {
+        "title": "Create a FUOPS calendar",
+        "data": {
+          "calendar_name": "Calendar name"
+        },
+        "data_description": {
+          "calendar_name": "The name of the new calendar."
+        }
+      },
+      "mirror": {
+        "title": "Use an existing calendar",
+        "data": {
+          "calendar_entity": "Calendar"
+        },
+        "data_description": {
+          "calendar_entity": "FUOPS adds an event for each plan and deletes it when the plan is cancelled. Deleting the event yourself cancels the plan after two checks five minutes apart."
+        }
+      },
+      "reconfigure": {
+        "title": "Change the calendar",
+        "menu_options": {
+          "reconfigure_own": "Use a FUOPS calendar",
+          "reconfigure_mirror": "Use a calendar I already have"
+        },
+        "menu_option_descriptions": {
+          "reconfigure_own": "A calendar that only FUOPS writes to.",
+          "reconfigure_mirror": "A calendar that can create and delete events."
+        }
+      },
+      "reconfigure_own": {
+        "title": "Use a FUOPS calendar",
+        "data": {
+          "calendar_name": "Calendar name"
+        },
+        "data_description": {
+          "calendar_name": "The name of the FUOPS calendar."
+        }
+      },
+      "reconfigure_mirror": {
+        "title": "Use an existing calendar",
+        "data": {
+          "calendar_entity": "Calendar"
+        },
+        "data_description": {
+          "calendar_entity": "New plans are added to this calendar. Plans that are already planned keep their old event."
+        }
+      }
+    },
+    "error": {
+      "calendar_not_writable": "This calendar cannot create and delete events, or it is not loaded."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "FUOPS options",
+        "data": {
+          "retry_count": "Retries",
+          "retry_delays_min": "Wait before each retry (minutes)",
+          "grace_minutes": "Grace period after a restart",
+          "verify_timeout_s": "Time to confirm the result",
+          "history_days": "Keep finished plans",
+          "daytime_rule": "Daytime rule",
+          "daytime_start": "Daytime rule from",
+          "daytime_end": "Daytime rule to",
+          "blocked_actions": "Blocked actions",
+          "route_delayed_commands": "Send delayed voice commands to the AI agent"
+        },
+        "data_description": {
+          "retry_count": "How many times a failed action is tried again. 0 turns retries off.",
+          "retry_delays_min": "Comma-separated, like 1, 5, 15. The last value is used for any further retries.",
+          "grace_minutes": "A plan that was due while Home Assistant was stopped still runs if Home Assistant is back within this time. Later than that, it is reported as missed and not run.",
+          "verify_timeout_s": "How long FUOPS waits for the device to show the result. Buttons, scripts and scenes are only sent.",
+          "history_days": "Finished plans stay in the calendar and the history for this many days.",
+          "daytime_rule": "An hour said in 12-hour form inside the window below moves to the afternoon: \"half past three\" means 15:30. Turn off to use times exactly as said.",
+          "daytime_start": "Start of the window, usually 01:00.",
+          "daytime_end": "End of the window, usually 06:59.",
+          "blocked_actions": "Actions that can never be planned. Patterns like lock.* are allowed. Actions without an entity target are always blocked.",
+          "route_delayed_commands": "With \"prefer handling commands locally\", Home Assistant's built-in timer takes requests like \"turn on the heater in 15 minutes\" before the AI sees them. When this is on, FUOPS passes them to the pipeline's AI agent instead."
+        }
+      }
+    },
+    "error": {
+      "invalid_delays": "Enter whole minutes of 1 or more, separated by commas.",
+      "invalid_window": "The end of the window must be after its start.",
+      "invalid_pattern": "Each blocked action must look like domain.action or domain.*, without spaces."
+    }
+  },
+  "entity": {
+    "calendar": {
+      "planned_actions": {
+        "name": "Planned actions"
+      }
+    },
+    "sensor": {
+      "active_plans": {
+        "name": "Active plans",
+        "unit_of_measurement": "plans"
+      },
+      "next_plan": {
+        "name": "Next plan"
       }
     }
+  },
+  "services": {
+    "schedule": {
+      "name": "Schedule",
+      "description": "Plans an action for a future time. The time, the target and the data are fully checked now; nothing is saved if a check fails.",
+      "fields": {
+        "when": {
+          "name": "When",
+          "description": "A time phrase in the given language, like \"i morgen klokka halv fire\", or an ISO date and time."
+        },
+        "action": {
+          "name": "Action",
+          "description": "The action to run, like climate.set_hvac_mode. It must act on entities."
+        },
+        "data": {
+          "name": "Data",
+          "description": "The action's data, without the target."
+        },
+        "language": {
+          "name": "Language",
+          "description": "Language of the time phrase. Defaults to the Home Assistant language."
+        }
+      }
+    },
+    "cancel": {
+      "name": "Cancel",
+      "description": "Cancels a plan, or every active plan for an entity.",
+      "fields": {
+        "plan_id": {
+          "name": "Plan ID",
+          "description": "The plan to cancel."
+        },
+        "entity_id": {
+          "name": "Entity",
+          "description": "Cancel every active plan for this entity."
+        }
+      }
+    },
+    "list": {
+      "name": "List",
+      "description": "Returns the active plans.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity",
+          "description": "Only plans for this entity."
+        }
+      }
+    },
+    "parse_time": {
+      "name": "Parse time",
+      "description": "Shows what a time phrase means, without planning anything.",
+      "fields": {
+        "when": {
+          "name": "When",
+          "description": "The time phrase."
+        },
+        "language": {
+          "name": "Language",
+          "description": "Language of the time phrase. Defaults to the Home Assistant language."
+        }
+      }
+    },
+    "run_now": {
+      "name": "Run now",
+      "description": "Runs an active plan right away, for testing.",
+      "fields": {
+        "plan_id": {
+          "name": "Plan ID",
+          "description": "The plan to run."
+        }
+      }
+    }
+  },
+  "issues": {
+    "target_missing": {
+      "title": "A planned action acts on a removed entity",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Cancel the planned action?",
+            "description": "\"{summary}\" is planned for {due}, but {entity} no longer exists, so it would fail. Submit to cancel the plan. To keep it, add the entity back with the same entity ID before then."
+          }
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "store_too_new": {
+      "message": "The saved plans were written by a newer version of FUOPS. Install that version again, or restore a backup."
+    },
+    "not_loaded": {
+      "message": "FUOPS is not set up."
+    },
+    "not_started": {
+      "message": "FUOPS is still starting; try again in a moment."
+    },
+    "invalid_action": {
+      "message": "\"{action}\" is not an action; use the form domain.action, like light.turn_on."
+    },
+    "action_blocked": {
+      "message": "{action} is blocked and cannot be planned."
+    },
+    "action_not_found": {
+      "message": "The action {action} does not exist."
+    },
+    "action_returns_data": {
+      "message": "{action} only returns data, so there is nothing to plan."
+    },
+    "action_without_target": {
+      "message": "{action} does not act on entities, so it cannot be planned."
+    },
+    "action_not_supported": {
+      "message": "{action} cannot be used on {entity}."
+    },
+    "entity_not_found": {
+      "message": "No entity {entity} is available."
+    },
+    "no_target": {
+      "message": "Say which device or area the action is for."
+    },
+    "ambiguous_target": {
+      "message": "Several devices are called \"{name}\". Say which one."
+    },
+    "target_not_found": {
+      "message": "No exposed device matched ({target})."
+    },
+    "unknown_user": {
+      "message": "The user who asked for the plan does not exist."
+    },
+    "not_allowed": {
+      "message": "You are not allowed to control {entity}."
+    },
+    "target_in_data": {
+      "message": "Give the target separately, not inside the action data."
+    },
+    "data_not_json": {
+      "message": "The action data must be plain values."
+    },
+    "invalid_data": {
+      "message": "The data for {action} is not valid: {error}"
+    },
+    "invalid_option": {
+      "message": "{entity} does not support {field} \"{value}\". It supports: {allowed}."
+    },
+    "out_of_range": {
+      "message": "{field} {value} is outside {min}–{max} for {entity}."
+    },
+    "too_soon": {
+      "message": "The time ({due}) must be at least 30 seconds from now."
+    },
+    "duplicate": {
+      "message": "The same action is already planned for {due} (plan {plan_id})."
+    },
+    "plan_not_found": {
+      "message": "There is no plan with ID {plan_id}."
+    },
+    "plan_not_active": {
+      "message": "Plan {plan_id} is {state}."
+    },
+    "cancel_what": {
+      "message": "Give a plan ID or an entity."
+    },
+    "time_empty": {
+      "message": "No time was given."
+    },
+    "time_unknown_words": {
+      "message": "FUOPS did not understand these words in the time: {words}"
+    },
+    "time_no_time": {
+      "message": "No time of day was given."
+    },
+    "time_date_without_time": {
+      "message": "A date needs a time of day."
+    },
+    "time_invalid_time": {
+      "message": "{time} is not a valid time."
+    },
+    "time_invalid_date": {
+      "message": "{date} is not a valid date."
+    },
+    "time_weekday_mismatch": {
+      "message": "{date} is a {actual}, not a {said}."
+    },
+    "time_today_passed": {
+      "message": "{time} today has already passed."
+    },
+    "time_past_date": {
+      "message": "{date} is in the past."
+    },
+    "time_conflict": {
+      "message": "The time says two different things: {text}"
+    },
+    "time_unsupported_language": {
+      "message": "FUOPS cannot read times in {language} yet."
+    }
+  },
+  "common": {
+    "unknown_user": "someone",
+    "succeeded_title": "Planned action done",
+    "succeeded_message": "{summary}: done at {at}. Planned {created} by {by}: \"{phrase}\".",
+    "retrying_title": "Planned action failed – retrying",
+    "retrying_message": "{summary}: attempt {attempt} of {attempts} failed at {at}: {error}. Next attempt at {next}.",
+    "failed_title": "Planned action failed",
+    "failed_message": "{summary} was not done: {error}. Attempts: {history}. Planned {created} by {by}: \"{phrase}\".",
+    "missed_title": "Planned action missed",
+    "missed_message": "{summary} was due at {at}, but Home Assistant was not running (started {started}). The action was NOT run.",
+    "unknown_title": "Planned action result unknown",
+    "unknown_message": "Home Assistant stopped while running {summary} (due {due}). It may or may not have run, so check the device. FUOPS will not run it again.",
+    "cancelled_title": "Planned action cancelled",
+    "cancelled_message": "{summary} (due {due}) was cancelled: {reason}.",
+    "target_missing_title": "Planned action needs attention",
+    "target_missing_message": "{summary} (due {due}) acts on {entity}, which no longer exists. It will fail unless the entity comes back. You can cancel it under Settings → Repairs.",
+    "time_changed_title": "Planned action time not changed",
+    "time_changed_message": "The calendar event for {summary} was moved to {moved_to}, but FUOPS keeps the planned time {due}. To change the time, cancel the plan and plan it again.",
+    "event_prefix_succeeded": "✓",
+    "event_prefix_failed": "✗",
+    "event_prefix_missed": "Missed:",
+    "event_prefix_unknown": "Unknown:",
+    "event_description": "FUOPS plan {plan_id}\nAction: {action}\nTargets: {targets}\nData: {data}\nPlanned by: {by}\nTime as said: \"{phrase}\"\nState: {state}",
+    "reason_calendar_deleted": "the calendar event was deleted",
+    "reason_repairs": "cancelled in Repairs",
+    "logbook_scheduled": "planned {summary}",
+    "logbook_retry_wait": "{summary} failed and will be retried: {reason}",
+    "logbook_succeeded": "{summary} done",
+    "logbook_failed": "{summary} failed: {reason}",
+    "logbook_missed": "{summary} missed while Home Assistant was stopped",
+    "logbook_cancelled": "{summary} cancelled: {reason}",
+    "logbook_unknown": "{summary}: result unknown after a restart",
+    "logbook_running": "running {summary}"
   }
 }
