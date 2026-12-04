@@ -5,11 +5,12 @@ All notable changes to this project are documented in this file. The project use
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-04
+
+First release.
+
 ### Added
 
-- Project scaffold: integration skeleton, time-parser plugin interface, CI
-  (Marketplace/HACS action, hassfest, Ruff, mypy, tests on the minimum and the
-  latest Home Assistant), quality scale tracker, docs skeleton.
 - Norwegian (nb) time parser with a table of 200+ cases (DST, year rollover,
   leap day, weekday/date checks, speech-to-text variants, daytime rule).
 - Plans: versioned store written on every change, timers rebuilt at startup,
@@ -36,4 +37,5 @@ All notable changes to this project are documented in this file. The project use
 - Brand icon and logo (`brand/`), rendered from `brand-src/` with
   `scripts/render-brand.py`.
 
-[Unreleased]: https://github.com/esphm/ha-fuops/commits/main
+[Unreleased]: https://github.com/esphm/ha-fuops/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/esphm/ha-fuops/releases/tag/v0.1.0
