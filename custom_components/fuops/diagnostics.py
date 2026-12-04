@@ -7,11 +7,15 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
+from .receivers import receivers
+
 if TYPE_CHECKING:
     from . import FuopsConfigEntry
 
 
 TO_REDACT = {"created_by_user_id", "context_id", "utterance"}
+# Reminder texts can be private.
+TO_REDACT_REMINDER = TO_REDACT | {"message", "title", "summary"}
 
 
 async def async_get_config_entry_diagnostics(
@@ -24,8 +28,20 @@ async def async_get_config_entry_diagnostics(
         "options": dict(entry.options),
         "started": manager.started,
         "timers": len(manager._timers),  # noqa: SLF001
+        "receivers": [
+            {
+                "name": receiver.name,
+                "delivery": receiver.delivery,
+                "linked_users": len(receiver.users),
+                "linked_devices": len(receiver.devices),
+                "default": receiver.default,
+            }
+            for receiver in receivers(entry)
+        ],
         "plans": [
-            async_redact_data(plan.as_dict(), TO_REDACT)
+            async_redact_data(
+                plan.as_dict(), TO_REDACT_REMINDER if plan.is_reminder else TO_REDACT
+            )
             for plan in manager.plans.values()
         ],
     }

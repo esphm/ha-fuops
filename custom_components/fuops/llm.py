@@ -21,17 +21,25 @@ import probatio
 from .const import DOMAIN
 from .manager import FuopsManager
 from .models import Plan, PlanSource
-from .planner import PlanRequest, async_plan, parse_time, plan_summary
+from .planner import (
+    PlanRequest,
+    RemindRequest,
+    async_plan,
+    async_remind,
+    parse_time,
+    plan_summary,
+)
 from .validator import FuopsValidationError, TargetQuery
 
 PROMPT = (
     "Planned actions (FUOPS): for any request to do something later or at a "
     "future time (in some minutes or hours, tomorrow, on a weekday, on a date, at "
     "a clock time), always call fuops__schedule and pass the user's own time "
-    "words unchanged in `when`. Never calculate dates or times yourself, and "
+    "words unchanged in `when`. For a request to be reminded later, call "
+    "fuops__remind the same way. Never calculate dates or times yourself, and "
     "never use intent__schedule_command or timers to run commands later. Use "
-    "fuops__list and fuops__cancel to read or cancel planned actions. Confirm "
-    "with the time given in the tool result."
+    "fuops__list and fuops__cancel to read or cancel planned actions and "
+    "reminders. Confirm with the time given in the tool result."
 )
 
 TARGET_FIELDS: dict[Any, Any] = {
@@ -197,14 +205,78 @@ class ScheduleTool(llm.Tool):
             return _error(err)
 
 
+class RemindTool(llm.Tool):
+    """Send a reminder later."""
+
+    name = f"{DOMAIN}__remind"
+    title = "Plan a reminder"
+    description = (
+        "Plans a reminder that is sent as a notification at a future time: use "
+        "it for every request to be reminded, like 'remind me to take out the "
+        "trash in 15 minutes' or 'reminder about the dentist on Friday at 9'. "
+        "Pass the user's own time words in `when`, unchanged and in the user's "
+        "language; never compute a date or time. `message` is what to remind "
+        "about, in the user's language, without the time. `title` is a short "
+        "title (2 to 4 words). Leave out `receiver` when the user means "
+        "themselves; give it only when the user names another person. On an "
+        "error, tell the user what is wrong. On success, confirm the time from "
+        "`due_text` and who gets it."
+    )
+    annotations = llm.ToolAnnotations(destructive=False, open_world=True)
+    integration = DOMAIN
+    parameters = probatio.Schema(
+        {
+            probatio.Required(
+                "when",
+                description="The user's time words exactly as said, e.g. "
+                "'om 15 minutter' or 'i morgen klokka åtte'",
+            ): str,
+            probatio.Required(
+                "message", description="What to remind about, without the time"
+            ): str,
+            probatio.Optional("title", description="A short title"): str,
+            probatio.Optional(
+                "receiver", description="Name of another person to remind"
+            ): str,
+        }
+    )
+
+    @override
+    async def async_call(
+        self,
+        hass: HomeAssistant,
+        tool_input: llm.ToolInput,
+        llm_context: llm.LLMContext,
+    ) -> llm.ToolResult:
+        """Plan the reminder."""
+        if (manager := _manager(hass)) is None:
+            return _not_loaded()
+        args = tool_input.tool_args
+        request = RemindRequest(
+            when=str(args["when"]),
+            message=str(args["message"]),
+            title=args.get("title"),
+            receiver=args.get("receiver"),
+            source=PlanSource.VOICE,
+            context=llm_context.context,
+            language=_language(hass, llm_context),
+            device_id=llm_context.device_id,
+            utterance=_utterance(),
+        )
+        try:
+            return llm.ToolResult(data=await async_remind(manager, request))
+        except FuopsValidationError as err:
+            return _error(err)
+
+
 class ListTool(llm.Tool):
     """Read the planned actions."""
 
     name = f"{DOMAIN}__list"
     title = "List planned actions"
     description = (
-        "Lists actions that are planned for later, soonest first. Optionally only "
-        "those for a named device or area."
+        "Lists actions and reminders that are planned for later, soonest first. "
+        "Optionally only those for a named device or area."
     )
     annotations = llm.ToolAnnotations(
         read_only=True, destructive=False, idempotent=True, open_world=False
@@ -243,10 +315,10 @@ class CancelTool(llm.Tool):
     name = f"{DOMAIN}__cancel"
     title = "Cancel a planned action"
     description = (
-        "Cancels one planned action: give its plan_id, or the device/area and "
-        "optionally the user's time words in `when`. If several plans match, "
-        "nothing is cancelled and the candidates are returned: ask the user "
-        "which one."
+        "Cancels one planned action or reminder: give its plan_id, or the "
+        "device/area, or words from the reminder in `text`, and optionally the "
+        "user's time words in `when`. If several plans match, nothing is "
+        "cancelled and the candidates are returned: ask the user which one."
     )
     annotations = llm.ToolAnnotations(destructive=True, open_world=False)
     integration = DOMAIN
@@ -255,6 +327,9 @@ class CancelTool(llm.Tool):
             probatio.Optional("plan_id", description="The plan to cancel"): str,
             probatio.Optional(
                 "when", description="The user's time words for the plan"
+            ): str,
+            probatio.Optional(
+                "text", description="Words from the reminder to cancel"
             ): str,
             **TARGET_FIELDS,
         }
@@ -308,6 +383,13 @@ class CancelTool(llm.Tool):
             manager.active_plans() if entities is None else manager.plans_for(entities)
         )
         plans = [plan for plan in plans if _visible(hass, llm_context, plan)]
+        if text := str(args.get("text") or "").strip().casefold():
+            plans = [
+                plan
+                for plan in plans
+                if plan.is_reminder
+                and text in f"{plan.title} {plan.message}".casefold()
+            ]
         if when := args.get("when"):
             due = parse_time(manager, str(when), _language(hass, llm_context)).due
             plans = [
@@ -323,4 +405,6 @@ def async_get_tools(
     """Offer the FUOPS tools on the Assist API while FUOPS is loaded."""
     if api_id != llm.LLM_API_ASSIST or _manager(hass) is None:
         return None
-    return LLMTools(tools=[ScheduleTool(), ListTool(), CancelTool()], prompt=PROMPT)
+    return LLMTools(
+        tools=[ScheduleTool(), RemindTool(), ListTool(), CancelTool()], prompt=PROMPT
+    )

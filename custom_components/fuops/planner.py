@@ -13,6 +13,7 @@ from homeassistant.util import dt as dt_util
 from .manager import FuopsManager, NewPlan
 from .models import Plan, PlanSource
 from .notifier import format_time
+from .receivers import check_receiver, resolve_receiver
 from .timeparse import ParsedTime, TimeParseError, get_parser
 from .validator import FuopsValidationError, TargetQuery
 
@@ -95,10 +96,83 @@ async def async_plan(manager: FuopsManager, request: PlanRequest) -> dict[str, A
     }
 
 
+@dataclass(slots=True)
+class RemindRequest:
+    """A request to send a reminder later."""
+
+    when: str
+    message: str
+    source: PlanSource
+    context: Context | None
+    language: str
+    title: str | None = None
+    receiver: str | None = None
+    """Receiver name; empty or "meg" means the asking person's or the default."""
+    device_id: str | None = None
+    utterance: str | None = None
+
+
+async def async_remind(manager: FuopsManager, request: RemindRequest) -> dict[str, Any]:
+    """Check everything, save the reminder and return the response."""
+    if not manager.started:
+        raise FuopsValidationError(
+            "not_started", "FUOPS is still starting; try again in a moment"
+        )
+    message = request.message.strip()
+    if not message:
+        raise FuopsValidationError("empty_message", "Say what the reminder is about")
+    title = (request.title or "").strip() or message
+    parsed = parse_time(manager, request.when, request.language)
+    receiver = resolve_receiver(
+        manager.entry,
+        request.receiver,
+        request.context.user_id if request.context else None,
+        request.device_id,
+    )
+    warnings: list[str] = []
+    if warning := check_receiver(manager.hass, receiver):
+        warnings.append(warning)
+    plan = await manager.async_create_reminder(
+        receiver,
+        title,
+        message,
+        NewPlan(
+            due=parsed.due,
+            when_text=request.when,
+            source=request.source,
+            context=request.context,
+            utterance=request.utterance,
+            language=request.language,
+            assumptions=tuple(a.value for a in parsed.assumptions),
+        ),
+        warnings,
+    )
+    return {
+        **plan_summary(plan),
+        "assumptions": [a.value for a in parsed.assumptions],
+        "warnings": warnings,
+    }
+
+
 def plan_summary(plan: Plan) -> dict[str, Any]:
     """Return the public view of a plan, for responses, tools and sensors."""
+    if plan.is_reminder:
+        return {
+            "plan_id": plan.plan_id,
+            "kind": plan.kind.value,
+            "state": plan.state.value,
+            "due": dt_util.as_local(plan.due_utc).isoformat(),
+            "due_text": format_time(plan.due_utc),
+            "summary": plan.summary,
+            "message": plan.message,
+            "receiver": plan.receiver_name,
+            "next_attempt": None
+            if plan.next_attempt_utc is None
+            else dt_util.as_local(plan.next_attempt_utc).isoformat(),
+        }
     return {
         "plan_id": plan.plan_id,
+        "kind": plan.kind.value,
         "state": plan.state.value,
         "due": dt_util.as_local(plan.due_utc).isoformat(),
         "due_text": format_time(plan.due_utc),

@@ -26,10 +26,13 @@ class _VersionedStore(Store[dict[str, Any]]):
     ) -> dict[str, Any]:
         """Migrate stored plans to the current version.
 
-        Version 1.1 is the first version, so there is nothing to migrate yet.
         Add a step here, with a test, whenever the stored format changes. A store
         from a newer major version is refused by Home Assistant before this runs.
         """
+        if old_major_version == 1 and old_minor_version < 2:
+            # 1.2 adds reminders: every older plan is an action.
+            for plan in old_data.get("plans", []):
+                plan.setdefault("kind", "action")
         return old_data
 
 

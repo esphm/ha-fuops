@@ -54,6 +54,10 @@ class Notifier:
             self.hass, self.hass.config.language, "common", [DOMAIN]
         )
 
+    def has(self, key: str) -> bool:
+        """Return True if a text exists."""
+        return f"component.{DOMAIN}.common.{key}" in self._strings
+
     def text(self, key: str, **placeholders: str) -> str:
         """Return a translated text with its placeholders filled in."""
         template = self._strings.get(f"component.{DOMAIN}.common.{key}", key)
@@ -78,6 +82,7 @@ class Notifier:
             "phrase": plan.utterance or plan.when_text,
             "plan_id": plan.plan_id,
             "reason": plan.reason or "",
+            "receiver": plan.receiver_name or "",
         }
 
     async def async_notify(
@@ -85,10 +90,13 @@ class Notifier:
     ) -> None:
         """Show or replace the notification of a plan."""
         values = await self.async_plan_placeholders(plan) | placeholders
+        key = str(kind)
+        if plan.is_reminder and self.has(f"reminder_{kind}_title"):
+            key = f"reminder_{kind}"
         persistent_notification.async_create(
             self.hass,
-            self.text(f"{kind}_message", **values),
-            title=self.text(f"{kind}_title", **values),
+            self.text(f"{key}_message", **values),
+            title=self.text(f"{key}_title", **values),
             notification_id=f"{NOTIFICATION_PREFIX}{plan.plan_id}",
         )
 

@@ -50,13 +50,26 @@ async def async_setup_entry(
 
 def event_title(notifier: Notifier, plan: Plan) -> str:
     """Return the event title, with a result prefix once the plan has finished."""
+    title = plan.summary
+    if plan.is_reminder:
+        title = f"{notifier.text('event_prefix_reminder')} {title}"
     if key := PREFIX_KEYS.get(plan.state):
-        return f"{notifier.text(key)} {plan.summary}"
-    return plan.summary
+        return f"{notifier.text(key)} {title}"
+    return title
 
 
 def event_description(notifier: Notifier, plan: Plan, by: str) -> str:
     """Return the event description with everything about the plan."""
+    if plan.is_reminder:
+        return notifier.text(
+            "event_description_reminder",
+            plan_id=plan.plan_id,
+            message=plan.message or "",
+            receiver=plan.receiver_name or "",
+            by=by,
+            phrase=plan.utterance or plan.when_text,
+            state=plan.state.value,
+        )
     return notifier.text(
         "event_description",
         plan_id=plan.plan_id,

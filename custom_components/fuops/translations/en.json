@@ -79,7 +79,8 @@
           "daytime_start": "Daytime rule from",
           "daytime_end": "Daytime rule to",
           "blocked_actions": "Blocked actions",
-          "route_delayed_commands": "Send delayed voice commands to the AI agent"
+          "route_delayed_commands": "Send delayed voice commands to the AI agent",
+          "reminder_grace_minutes": "Grace period for reminders"
         },
         "data_description": {
           "retry_count": "How many times a failed action is tried again. 0 turns retries off.",
@@ -91,7 +92,8 @@
           "daytime_start": "Start of the window, usually 01:00.",
           "daytime_end": "End of the window, usually 06:59.",
           "blocked_actions": "Actions that can never be planned. Patterns like lock.* are allowed. Actions without an entity target are always blocked.",
-          "route_delayed_commands": "With \"prefer handling commands locally\", Home Assistant's built-in timer takes requests like \"turn on the heater in 15 minutes\" before the AI sees them. When this is on, FUOPS passes them to the pipeline's AI agent instead."
+          "route_delayed_commands": "With \"prefer handling commands locally\", Home Assistant's built-in timer takes requests like \"turn on the heater in 15 minutes\" before the AI sees them. When this is on, FUOPS passes them to the pipeline's AI agent instead.",
+          "reminder_grace_minutes": "A reminder that was due while Home Assistant was stopped is still sent, marked as delayed, if Home Assistant is back within this time."
         }
       }
     },
@@ -185,6 +187,32 @@
         "plan_id": {
           "name": "Plan ID",
           "description": "The plan to run."
+        }
+      }
+    },
+    "remind": {
+      "name": "Remind",
+      "description": "Plans a reminder that is sent to a reminder receiver at a future time.",
+      "fields": {
+        "when": {
+          "name": "When",
+          "description": "A time phrase in the given language, like \"i morgen klokka åtte\", or an ISO date and time."
+        },
+        "message": {
+          "name": "Message",
+          "description": "What to remind about."
+        },
+        "title": {
+          "name": "Title",
+          "description": "A short title. Defaults to the message."
+        },
+        "receiver": {
+          "name": "Receiver",
+          "description": "The receiver's name. Defaults to the calling person's receiver, or the default receiver."
+        },
+        "language": {
+          "name": "Language",
+          "description": "Language of the time phrase. Defaults to the Home Assistant language."
         }
       }
     }
@@ -310,6 +338,21 @@
     },
     "time_unsupported_language": {
       "message": "FUOPS cannot read times in {language} yet."
+    },
+    "no_receivers": {
+      "message": "No reminder receivers are set up. Add one under FUOPS → Add reminder receiver."
+    },
+    "receiver_not_found": {
+      "message": "No reminder receiver is called \"{name}\". Receivers: {names}."
+    },
+    "no_default_receiver": {
+      "message": "Say who should get the reminder. Receivers: {names}."
+    },
+    "receiver_unreachable": {
+      "message": "The reminder receiver {receiver} ({delivery}) does not exist."
+    },
+    "empty_message": {
+      "message": "Say what the reminder is about."
     }
   },
   "common": {
@@ -344,6 +387,90 @@
     "logbook_missed": "{summary} missed while Home Assistant was stopped",
     "logbook_cancelled": "{summary} cancelled: {reason}",
     "logbook_unknown": "{summary}: result unknown after a restart",
-    "logbook_running": "running {summary}"
+    "logbook_running": "running {summary}",
+    "reminder_delayed": "{message} (delayed: it was due at {due}, but Home Assistant was not running)",
+    "event_prefix_reminder": "🔔",
+    "event_description_reminder": "FUOPS reminder {plan_id}\nMessage: {message}\nReceiver: {receiver}\nPlanned by: {by}\nTime as said: \"{phrase}\"\nState: {state}",
+    "reminder_retrying_title": "Reminder not sent – retrying",
+    "reminder_retrying_message": "The reminder \"{summary}\" for {receiver} could not be sent at {at} (attempt {attempt} of {attempts}): {error}. Next attempt at {next}.",
+    "reminder_failed_title": "Reminder not sent",
+    "reminder_failed_message": "The reminder \"{summary}\" for {receiver} (due {due}) was not sent: {error}. Attempts: {history}.",
+    "reminder_missed_title": "Reminder missed",
+    "reminder_missed_message": "The reminder \"{summary}\" for {receiver} was due at {at}, but Home Assistant was not running (started {started}). It was NOT sent.",
+    "reminder_unknown_title": "Reminder may not have been sent",
+    "reminder_unknown_message": "Home Assistant stopped while sending the reminder \"{summary}\" for {receiver} (due {due}). It may or may not have been sent. FUOPS will not send it again.",
+    "reminder_cancelled_title": "Reminder cancelled",
+    "reminder_cancelled_message": "The reminder \"{summary}\" for {receiver} (due {due}) was cancelled: {reason}.",
+    "reminder_target_missing_title": "Reminder needs attention",
+    "reminder_target_missing_message": "The reminder \"{summary}\" (due {due}) goes to {entity}, which no longer exists. It will not be sent unless the receiver is added back. You can cancel it under Settings → Repairs."
+  },
+  "config_subentries": {
+    "receiver": {
+      "initiate_flow": {
+        "user": "Add reminder receiver"
+      },
+      "entry_type": "Reminder receiver",
+      "step": {
+        "user": {
+          "title": "Add a reminder receiver",
+          "description": "Choose exactly one way to send: a notify entity, a notify action or a script.",
+          "data": {
+            "name": "Name",
+            "notify_entity": "Notify entity",
+            "notify_action": "Notify action",
+            "data": "Extra data for the notify action",
+            "script": "Script",
+            "users": "People",
+            "devices": "Devices",
+            "default": "Default receiver"
+          },
+          "data_description": {
+            "name": "What the receiver is called, like a person's name. Voice requests can name it (\"minn Maja på …\").",
+            "notify_entity": "Send with notify.send_message, for example a ntfy topic.",
+            "notify_action": "An old-style notify action, for example notify.mobile_app_phone for the companion app.",
+            "data": "Optional extra data for the notify action, like a notification channel or priority.",
+            "script": "Call your own script with title, message, plan_id and due. Use this to decide everything yourself, like tags, buttons or announcements.",
+            "users": "Reminders asked for by these people go here when they do not name a receiver.",
+            "devices": "Reminders asked for on these devices (for example a voice satellite) go here when they do not name a receiver.",
+            "default": "Used when nothing else decides. Only one receiver can be the default."
+          }
+        },
+        "reconfigure": {
+          "title": "Change the reminder receiver",
+          "description": "Choose exactly one way to send: a notify entity, a notify action or a script.",
+          "data": {
+            "name": "Name",
+            "notify_entity": "Notify entity",
+            "notify_action": "Notify action",
+            "data": "Extra data for the notify action",
+            "script": "Script",
+            "users": "People",
+            "devices": "Devices",
+            "default": "Default receiver"
+          },
+          "data_description": {
+            "name": "What the receiver is called, like a person's name. Voice requests can name it (\"minn Maja på …\").",
+            "notify_entity": "Send with notify.send_message, for example a ntfy topic.",
+            "notify_action": "An old-style notify action, for example notify.mobile_app_phone for the companion app.",
+            "data": "Optional extra data for the notify action, like a notification channel or priority.",
+            "script": "Call your own script with title, message, plan_id and due. Use this to decide everything yourself, like tags, buttons or announcements.",
+            "users": "Reminders asked for by these people go here when they do not name a receiver.",
+            "devices": "Reminders asked for on these devices (for example a voice satellite) go here when they do not name a receiver.",
+            "default": "Used when nothing else decides. Only one receiver can be the default."
+          }
+        }
+      },
+      "error": {
+        "name_required": "Enter a name.",
+        "name_taken": "Another receiver already has this name.",
+        "one_delivery": "Choose exactly one: a notify entity, a notify action or a script.",
+        "notify_action_not_found": "There is no such notify action. Use the form notify.name.",
+        "data_needs_notify_action": "Extra data can only be used with a notify action.",
+        "default_taken": "Another receiver is already the default."
+      },
+      "abort": {
+        "reconfigure_successful": "The receiver was changed."
+      }
+    }
   }
 }

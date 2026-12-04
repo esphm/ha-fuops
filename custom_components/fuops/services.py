@@ -18,7 +18,14 @@ import probatio
 
 from .const import DOMAIN
 from .models import PlanSource
-from .planner import PlanRequest, async_plan, parse_time, plan_summary
+from .planner import (
+    PlanRequest,
+    RemindRequest,
+    async_plan,
+    async_remind,
+    parse_time,
+    plan_summary,
+)
 from .validator import FuopsValidationError
 
 if TYPE_CHECKING:
@@ -30,7 +37,12 @@ ATTR_DATA = "data"
 ATTR_LANGUAGE = "language"
 ATTR_PLAN_ID = "plan_id"
 
+ATTR_MESSAGE = "message"
+ATTR_TITLE = "title"
+ATTR_RECEIVER = "receiver"
+
 SERVICE_SCHEDULE = "schedule"
+SERVICE_REMIND = "remind"
 SERVICE_CANCEL = "cancel"
 SERVICE_LIST = "list"
 SERVICE_PARSE_TIME = "parse_time"
@@ -43,6 +55,15 @@ SCHEDULE_SCHEMA = probatio.Schema(
         probatio.Optional(ATTR_DATA, default=dict): dict,
         probatio.Optional(ATTR_LANGUAGE): cv.string,
         **cv.ENTITY_SERVICE_FIELDS,
+    }
+)
+REMIND_SCHEMA = probatio.Schema(
+    {
+        probatio.Required(ATTR_WHEN): cv.string,
+        probatio.Required(ATTR_MESSAGE): cv.string,
+        probatio.Optional(ATTR_TITLE): cv.string,
+        probatio.Optional(ATTR_RECEIVER): cv.string,
+        probatio.Optional(ATTR_LANGUAGE): cv.string,
     }
 )
 CANCEL_SCHEMA = probatio.Schema(
@@ -107,6 +128,22 @@ def async_setup_services(hass: HomeAssistant) -> None:
         except FuopsValidationError as err:
             raise service_error(err) from None
 
+    async def remind(call: ServiceCall) -> ServiceResponse:
+        manager = get_manager(hass)
+        request = RemindRequest(
+            when=call.data[ATTR_WHEN],
+            message=call.data[ATTR_MESSAGE],
+            title=call.data.get(ATTR_TITLE),
+            receiver=call.data.get(ATTR_RECEIVER),
+            source=PlanSource.SERVICE,
+            context=call.context,
+            language=call.data.get(ATTR_LANGUAGE, hass.config.language),
+        )
+        try:
+            return await async_remind(manager, request)
+        except FuopsValidationError as err:
+            raise service_error(err) from None
+
     async def cancel(call: ServiceCall) -> ServiceResponse:
         manager = get_manager(hass)
         if plan_id := call.data.get(ATTR_PLAN_ID):
@@ -165,6 +202,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     for name, handler, schema, response in (
         (SERVICE_SCHEDULE, schedule, SCHEDULE_SCHEMA, SupportsResponse.OPTIONAL),
+        (SERVICE_REMIND, remind, REMIND_SCHEMA, SupportsResponse.OPTIONAL),
         (SERVICE_CANCEL, cancel, CANCEL_SCHEMA, SupportsResponse.OPTIONAL),
         (SERVICE_LIST, list_plans, LIST_SCHEMA, SupportsResponse.ONLY),
         (SERVICE_PARSE_TIME, parse, PARSE_SCHEMA, SupportsResponse.ONLY),

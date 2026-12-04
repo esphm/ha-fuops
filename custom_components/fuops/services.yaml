@@ -21,6 +21,31 @@ schedule:
       selector:
         text:
 
+remind:
+  fields:
+    when:
+      required: true
+      example: "i morgen klokka åtte"
+      selector:
+        text:
+    message:
+      required: true
+      example: "Ta ut søppelet"
+      selector:
+        text:
+    title:
+      example: "Søppel"
+      selector:
+        text:
+    receiver:
+      example: "Espen"
+      selector:
+        text:
+    language:
+      example: "nb"
+      selector:
+        text:
+
 cancel:
   fields:
     plan_id:

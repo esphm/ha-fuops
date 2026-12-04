@@ -11,8 +11,13 @@ Schedule any Home Assistant action for a future time, by voice:
 > *"Slå på gjestemodus i morgen klokken halv fire"*
 > *"Slå på oppvarming i bilen om 1 time"*
 
+Or a reminder, sent to a phone, ntfy or your own script:
+
+> *"Minn meg på å ta ut søppelet i morgen klokka åtte"*
+> *"Påminnelse om tannlegen på fredag klokka ni"*
+
 Every plan is fully checked when you ask for it, survives restarts, and reports
-its result as a persistent notification.
+problems as a persistent notification.
 
 Time phrases are understood in **Norwegian Bokmål** for now. The integration
 itself, its texts and its tools are in English, and other languages can be added
@@ -36,6 +41,10 @@ itself, its texts and its tools are in English, and other languages can be added
   retries on failure (by default after 1, 5 and 15 minutes).
 - **One notification per plan,** updated in place: done, failed and retrying,
   missed, or result unknown.
+- **Reminders** with the same time phrases, sent to *reminder receivers*: the
+  companion app, ntfy, any notify entity or action, or your own script. Reminders
+  survive restarts too; one that was due while Home Assistant was down is still
+  sent, marked as delayed, within its own grace period.
 - **Calendar.** Plans show up in their own calendar, or in a calendar you already
   have. Delete the event to cancel the plan.
 - **Voice tools for any AI agent** that uses Home Assistant's Assist API. Only
@@ -72,6 +81,24 @@ Choose where plans are shown:
 
 You can change this later with **Reconfigure**.
 
+### Reminder receivers
+
+On the FUOPS integration page, select **Add reminder receiver** (once per person
+or channel). Each receiver has a name and **exactly one** way to send:
+
+| Delivery | Example | Sent with |
+|---|---|---|
+| Notify entity | `notify.ntfy_info` | `notify.send_message` with title and message |
+| Notify action | `notify.mobile_app_pixel` | that action with title and message, plus optional extra `data` (for example a notification channel or priority) |
+| Script | `script.remind_me` | the script, with the variables `title`, `message`, `plan_id` and `due`. Do anything you like in it: ntfy tags or buttons, an announcement when someone is home, quiet hours. |
+
+Who gets a reminder, in this order:
+
+1. the receiver named in the request ("minn Maja på …"), never a guess;
+2. the receiver linked to the person asking (**People**);
+3. the receiver linked to the device asked on, for example a voice satellite (**Devices**);
+4. the **default** receiver.
+
 ### Options
 
 | Option | Default | Meaning |
@@ -79,6 +106,7 @@ You can change this later with **Reconfigure**.
 | Retries | 3 | How many times a failed action is tried again. 0 turns retries off. |
 | Wait before each retry | 1, 5, 15 min | The last value is used for further retries. |
 | Grace period after a restart | 5 min | A plan that was due while Home Assistant was stopped still runs if Home Assistant is back within this time; later than that it is reported as missed. |
+| Grace period for reminders | 30 min | The same for reminders. A late reminder says it was delayed. |
 | Time to confirm the result | 30 s | How long FUOPS waits for the device to show the result. |
 | Keep finished plans | 30 days | History in the calendar and in diagnostics. |
 | Daytime rule | on, 01:00–06:59 | An hour said in 12-hour form inside the window moves to the afternoon: *halv fire* → 15:30, *klokka seks* → 18:00. Turn off to use times exactly as said. |
@@ -90,14 +118,15 @@ anything in the `homeassistant` domain) can never be planned.
 
 ## Voice
 
-FUOPS adds three tools to the **Assist** API ("Device control"), so any
+FUOPS adds four tools to the **Assist** API ("Device control"), so any
 conversation agent that has it enabled can use them, with no extra setup:
 
 | Tool | What it does |
 |---|---|
 | `fuops__schedule` | Plans an action. The agent passes your time words unchanged (`when`), the action and the target. FUOPS reads the time itself; the agent never does date arithmetic. |
-| `fuops__list` | Lists planned actions, optionally for a device or area. |
-| `fuops__cancel` | Cancels one plan. If several match, nothing is cancelled and the agent asks which one. |
+| `fuops__remind` | Plans a reminder: your time words, what to remind about, and optionally another person's receiver. |
+| `fuops__list` | Lists planned actions and reminders, optionally for a device or area. |
+| `fuops__cancel` | Cancels one plan, also a reminder by its words ("avlys påminnelsen om søppelet"). If several match, nothing is cancelled and the agent asks which one. |
 
 FUOPS also adds one line to the agent's instructions: use `fuops__schedule` for
 every delayed or future request, never calculate times, and never use Home
@@ -127,6 +156,9 @@ Examples (Norwegian):
 | Sett varmepumpa til 22 grader i morgen klokka sju | `climate.set_temperature` 22 °C, tomorrow 07:00 |
 | Slå av lyset i stua klokka elleve i kveld | `light.turn_off` for the area, today 23:00 |
 | Rullegardinene opp på lørdag kvart over åtte | `cover.open_cover`, Saturday 08:15 |
+| Minn meg på å ta ut søppelet om 15 minutter | a reminder to your receiver in 15 minutes |
+| Påminnelse om tannlegen på fredag klokka ni | a reminder, Friday 09:00 |
+| Minn Maja på å lade telefonen klokka ti i kveld | a reminder to the receiver "Maja", today 22:00 |
 | Hva er planlagt? / Avlys varmepumpa i morgen | `fuops__list` / `fuops__cancel` |
 
 Make sure the devices are **exposed** to Assist (**Settings** → **Voice
@@ -166,6 +198,7 @@ Try any phrase with **Developer tools** → **Actions** → `fuops.parse_time`.
 | Action | Response | Use |
 |---|---|---|
 | `fuops.schedule` | the plan | Plan an action. Any entity the calling user may control; `target` can be entities, devices, areas, floors or labels. |
+| `fuops.remind` | the reminder | Plan a reminder: `when`, `message`, optional `title` and `receiver` (name). |
 | `fuops.cancel` | the cancelled plans | Cancel by `plan_id`, or every active plan for an `entity_id`. |
 | `fuops.list` | active plans | Optionally for one entity. |
 | `fuops.parse_time` | the time | Shows what a phrase means, plans nothing. |
@@ -218,6 +251,8 @@ error, never after a missing result.
 
 - Time phrases: Norwegian Bokmål only in this version.
 - One-off plans only: no repeating plans and no conditions ("only if nobody is home").
+- Reminders count as done when the receiver accepted the message; FUOPS cannot
+  see whether the phone showed it. No snooze or "done" buttons yet.
 - To change a plan's time, cancel it and plan it again.
 - Voice can only plan, list and cancel plans for entities exposed to Assist.
 - A plan made by voice on a satellite runs without a user, like the voice command

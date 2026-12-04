@@ -46,6 +46,7 @@ from .const import (
     CONF_DAYTIME_START,
     CONF_GRACE_MINUTES,
     CONF_HISTORY_DAYS,
+    CONF_REMINDER_GRACE,
     CONF_RETRY_COUNT,
     CONF_RETRY_DELAYS,
     CONF_VERIFY_TIMEOUT,
@@ -54,6 +55,7 @@ from .const import (
     DEFAULT_DAYTIME_START,
     DEFAULT_GRACE_MINUTES,
     DEFAULT_HISTORY_DAYS,
+    DEFAULT_REMINDER_GRACE,
     DEFAULT_RETRY_COUNT,
     DEFAULT_RETRY_DELAYS,
     DEFAULT_VERIFY_TIMEOUT,
@@ -61,16 +63,19 @@ from .const import (
     EVENT_PLAN,
     ISSUE_TARGET_MISSING,
     MIN_LEAD_TIME,
+    REMINDER_LATE_AFTER,
     SIGNAL_PLANS_UPDATED,
 )
 from .models import (
     Attempt,
     AttemptResult,
     Plan,
+    PlanKind,
     PlanSource,
     PlanState,
 )
 from .notifier import NoticeKind, Notifier, format_time
+from .receivers import Receiver, async_deliver, get_receiver
 from .store import PlanStore
 from .timeparse import ParseOptions
 from .validator import (
@@ -106,6 +111,7 @@ class Settings:
     retry_count: int
     retry_delays: tuple[int, ...]
     grace: timedelta
+    reminder_grace: timedelta
     verify_timeout: float
     history: timedelta
     blocked: tuple[str, ...]
@@ -123,6 +129,9 @@ class Settings:
             or DEFAULT_RETRY_DELAYS,
             grace=timedelta(
                 minutes=float(options.get(CONF_GRACE_MINUTES, DEFAULT_GRACE_MINUTES))
+            ),
+            reminder_grace=timedelta(
+                minutes=float(options.get(CONF_REMINDER_GRACE, DEFAULT_REMINDER_GRACE))
             ),
             verify_timeout=float(
                 options.get(CONF_VERIFY_TIMEOUT, DEFAULT_VERIFY_TIMEOUT)
@@ -242,7 +251,7 @@ class FuopsManager:
             elif plan.is_active:
                 if plan.run_at > now:
                     self._schedule(plan)
-                elif now - plan.run_at <= self.settings.grace:
+                elif now - plan.run_at <= self.grace_for(plan):
                     self._start_run(plan.plan_id)
                 else:
                     plan.reason = (
@@ -270,6 +279,10 @@ class FuopsManager:
             )
         )
         self._signal()
+
+    def grace_for(self, plan: Plan) -> timedelta:
+        """Return how late a plan may still run after a restart."""
+        return self.settings.reminder_grace if plan.is_reminder else self.settings.grace
 
     async def async_unload(self) -> None:
         """Cancel every timer, listener and running task."""
@@ -315,36 +328,27 @@ class FuopsManager:
 
     # --- create, cancel, run now ---
 
-    async def async_create(self, checked: CheckedAction, new: NewPlan) -> Plan:
-        """Save a checked plan and schedule it."""
-        now = dt_util.utcnow()
+    def _check_due(self, new: NewPlan) -> datetime:
         due = dt_util.as_utc(new.due)
-        if due < now + MIN_LEAD_TIME:
+        if due < dt_util.utcnow() + MIN_LEAD_TIME:
             raise FuopsValidationError(
                 "too_soon",
                 "The time must be at least 30 seconds from now",
                 due=format_time(due),
             )
-        for plan in self.active_plans():
-            if (
-                plan.action == checked.action
-                and sorted(plan.entity_ids)
-                == sorted(t.entity_id for t in checked.targets)
-                and plan.data == checked.data
-                and plan.due_utc.replace(second=0, microsecond=0)
-                == due.replace(second=0, microsecond=0)
-            ):
-                raise FuopsValidationError(
-                    "duplicate",
-                    f"The same action is already planned for {format_time(due)} "
-                    f"(plan {plan.plan_id})",
-                    plan_id=plan.plan_id,
-                    due=format_time(due),
-                )
+        return due
+
+    @staticmethod
+    def _same_minute(first: datetime, second: datetime) -> bool:
+        return first.replace(second=0, microsecond=0) == second.replace(
+            second=0, microsecond=0
+        )
+
+    def _new_plan(self, new: NewPlan, due: datetime, **fields: Any) -> Plan:
         context = new.context
-        plan = Plan(
+        return Plan(
             plan_id=ulid_now(),
-            created_at=now,
+            created_at=dt_util.utcnow(),
             created_by_user_id=context.user_id if context else None,
             context_id=context.id if context else None,
             source=new.source,
@@ -353,12 +357,80 @@ class FuopsManager:
             language=new.language,
             assumptions=list(new.assumptions),
             due_utc=due,
+            **fields,
+        )
+
+    async def async_create(self, checked: CheckedAction, new: NewPlan) -> Plan:
+        """Save a checked action plan and schedule it."""
+        due = self._check_due(new)
+        for plan in self.active_plans():
+            if (
+                plan.action == checked.action
+                and sorted(plan.entity_ids)
+                == sorted(t.entity_id for t in checked.targets)
+                and plan.data == checked.data
+                and self._same_minute(plan.due_utc, due)
+            ):
+                raise FuopsValidationError(
+                    "duplicate",
+                    f"The same action is already planned for {format_time(due)} "
+                    f"(plan {plan.plan_id})",
+                    plan_id=plan.plan_id,
+                    due=format_time(due),
+                )
+        plan = self._new_plan(
+            new,
+            due,
             action=checked.action,
             targets=checked.targets,
             data=checked.data,
             expected=checked.expected,
             summary=checked.summary,
         )
+        await self._async_add(plan, checked.warnings)
+        return plan
+
+    async def async_create_reminder(
+        self,
+        receiver: Receiver,
+        title: str,
+        message: str,
+        new: NewPlan,
+        warnings: list[str],
+    ) -> Plan:
+        """Save a reminder and schedule it."""
+        due = self._check_due(new)
+        for plan in self.active_plans():
+            if (
+                plan.is_reminder
+                and plan.receiver_id == receiver.receiver_id
+                and plan.message == message
+                and self._same_minute(plan.due_utc, due)
+            ):
+                raise FuopsValidationError(
+                    "duplicate",
+                    f"The same reminder is already planned for {format_time(due)} "
+                    f"(plan {plan.plan_id})",
+                    plan_id=plan.plan_id,
+                    due=format_time(due),
+                )
+        plan = self._new_plan(
+            new,
+            due,
+            action="",
+            targets=[],
+            data={},
+            summary=title,
+            kind=PlanKind.REMINDER,
+            title=title,
+            message=message,
+            receiver_id=receiver.receiver_id,
+            receiver_name=receiver.name,
+        )
+        await self._async_add(plan, warnings)
+        return plan
+
+    async def _async_add(self, plan: Plan, warnings: list[str]) -> None:
         self.plans[plan.plan_id] = plan
         await self._async_save()
         self._schedule(plan)
@@ -367,14 +439,13 @@ class FuopsManager:
                 plan.calendar_event_uid = await self.calendar_sink.async_add(plan)
             except Exception:
                 _LOGGER.exception("Could not add plan %s to the calendar", plan.plan_id)
-                checked.warnings.append(
+                warnings.append(
                     "The plan is saved, but it could not be added to the calendar"
                 )
             else:
                 await self._async_save()
         self._fire_event(plan)
         self._signal()
-        return plan
 
     async def async_cancel(
         self,
@@ -485,9 +556,13 @@ class FuopsManager:
         if result in (AttemptResult.SUCCEEDED, AttemptResult.SENT):
             self._finish(plan, PlanState.SUCCEEDED, dt_util.utcnow())
             await self._async_save()
-            await self.notifier.async_notify(
-                plan, NoticeKind.SUCCEEDED, at=format_time(started)
-            )
+            if plan.is_reminder:
+                # The reminder itself is the notification; clear any retry notice.
+                self.notifier.dismiss(plan.plan_id)
+            else:
+                await self.notifier.async_notify(
+                    plan, NoticeKind.SUCCEEDED, at=format_time(started)
+                )
         elif retry and len(plan.attempts) <= self.settings.retry_count:
             next_at = dt_util.utcnow() + self.settings.retry_delay(len(plan.attempts))
             plan.state = PlanState.RETRY_WAIT
@@ -525,6 +600,8 @@ class FuopsManager:
         self, plan: Plan
     ) -> tuple[AttemptResult, str | None, bool]:
         """Call the action once. Return (result, error, worth retrying)."""
+        if plan.is_reminder:
+            return await self._async_deliver(plan)
         missing = self._missing_targets(plan)
         if missing:
             return (
@@ -573,6 +650,41 @@ class FuopsManager:
             )
             return AttemptResult.CHECK_FAILED, f"Not confirmed: {states}", True
         return AttemptResult.SUCCEEDED, None, False
+
+    async def _async_deliver(
+        self, plan: Plan
+    ) -> tuple[AttemptResult, str | None, bool]:
+        """Send a reminder once. Sent is success; an error is retried."""
+        receiver = get_receiver(self.entry, plan.receiver_id)
+        if receiver is None:
+            return (
+                AttemptResult.ERROR,
+                f"The reminder receiver {plan.receiver_name} no longer exists",
+                False,
+            )
+        message = plan.message or plan.summary
+        if not plan.attempts and dt_util.utcnow() - plan.due_utc > REMINDER_LATE_AFTER:
+            message = self.notifier.text(
+                "reminder_delayed", message=message, due=format_time(plan.due_utc)
+            )
+        context = Context(user_id=plan.created_by_user_id, parent_id=plan.context_id)
+        try:
+            async with asyncio.timeout(ACTION_TIMEOUT):
+                await async_deliver(
+                    self.hass,
+                    receiver,
+                    title=plan.title or plan.summary,
+                    message=message,
+                    plan_id=plan.plan_id,
+                    due=dt_util.as_local(plan.due_utc),
+                    context=context,
+                )
+        except TimeoutError:
+            # A slow script has started; sending again could repeat the reminder.
+            return AttemptResult.SENT, None, False
+        except Exception as err:  # noqa: BLE001 - any delivery error is recorded
+            return AttemptResult.ERROR, str(err) or type(err).__name__, True
+        return AttemptResult.SENT, None, False
 
     def _state_text(self, entity_id: str) -> str:
         state = self.hass.states.get(entity_id)
@@ -625,7 +737,10 @@ class FuopsManager:
 
     def _check_all_targets(self) -> None:
         for plan in self.active_plans():
-            if missing := self._missing_targets(plan):
+            if plan.is_reminder:
+                if get_receiver(self.entry, plan.receiver_id) is None:
+                    self._report_missing(plan, plan.receiver_name or "?")
+            elif missing := self._missing_targets(plan):
                 self._report_missing(plan, ", ".join(missing))
 
     def _report_missing(self, plan: Plan, entity: str) -> None:

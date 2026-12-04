@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file. The project use
 
 ## [Unreleased]
 
+### Added
+
+- Reminders: `fuops__remind` voice tool and `fuops.remind` action, with the same
+  time phrases as planned actions. Reminders are sent to *reminder receivers*
+  (new subentries: a notify entity, a notify action like the companion app, or
+  your own script), chosen by name, by the person asking, by the device asked
+  on, or the default. No notification when sent; a persistent notification only
+  when a reminder fails or is missed. Own grace period after a restart (default
+  30 minutes); a late reminder says it was delayed.
+- `fuops__cancel` can cancel a reminder by its words; `fuops__list` lists
+  reminders too. Reminders show in the calendar with 🔔.
+
+### Changed
+
+- Plan store 1.2: plans have a `kind` (`action` or `reminder`). Plans from 0.1
+  are migrated automatically.
+
 ## [0.1.0] - 2026-12-04
 
 First release.

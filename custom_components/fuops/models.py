@@ -35,6 +35,16 @@ FINISHED_STATES = frozenset(
 )
 
 
+class PlanKind(StrEnum):
+    """What a plan does when it is due."""
+
+    ACTION = "action"
+    """Call a Home Assistant action on entities."""
+
+    REMINDER = "reminder"
+    """Send a message to a reminder receiver."""
+
+
 class PlanSource(StrEnum):
     """Where a plan came from."""
 
@@ -112,6 +122,19 @@ class Plan:
     finished_at: datetime | None = None
     reason: str | None = None
     """Why the plan was cancelled, failed or missed, in English."""
+    kind: PlanKind = PlanKind.ACTION
+    message: str | None = None
+    """Reminders: the text to send."""
+    title: str | None = None
+    """Reminders: a short title, also used as the calendar event title."""
+    receiver_id: str | None = None
+    """Reminders: the receiver's config subentry ID."""
+    receiver_name: str | None = None
+
+    @property
+    def is_reminder(self) -> bool:
+        """Return True for a reminder."""
+        return self.kind is PlanKind.REMINDER
 
     @property
     def domain(self) -> str:
@@ -185,6 +208,11 @@ class Plan:
             "calendar_event_uid": self.calendar_event_uid,
             "finished_at": _iso(self.finished_at),
             "reason": self.reason,
+            "kind": self.kind.value,
+            "message": self.message,
+            "title": self.title,
+            "receiver_id": self.receiver_id,
+            "receiver_name": self.receiver_name,
         }
 
     @classmethod
@@ -234,6 +262,11 @@ class Plan:
             calendar_event_uid=data.get("calendar_event_uid"),
             finished_at=_parse_optional(data.get("finished_at")),
             reason=data.get("reason"),
+            kind=PlanKind(data.get("kind", PlanKind.ACTION.value)),
+            message=data.get("message"),
+            title=data.get("title"),
+            receiver_id=data.get("receiver_id"),
+            receiver_name=data.get("receiver_name"),
         )
 
 
