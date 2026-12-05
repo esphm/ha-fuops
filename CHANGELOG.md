@@ -5,6 +5,8 @@ All notable changes to this project are documented in this file. The project use
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-05
+
 ### Added
 
 - Reminders: `fuops__remind` voice tool and `fuops.remind` action, with the same
@@ -54,5 +56,6 @@ First release.
 - Brand icon and logo (`brand/`), rendered from `brand-src/` with
   `scripts/render-brand.py`.
 
-[Unreleased]: https://github.com/esphm/ha-fuops/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/esphm/ha-fuops/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/esphm/ha-fuops/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/esphm/ha-fuops/releases/tag/v0.1.0
