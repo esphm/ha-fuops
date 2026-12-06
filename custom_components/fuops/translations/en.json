@@ -228,6 +228,17 @@
           }
         }
       }
+    },
+    "receiver_missing": {
+      "title": "A reminder goes to a removed receiver",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Cancel the reminder?",
+            "description": "The reminder \"{summary}\" is planned for {due}, but the receiver {entity} no longer exists, so it would not be sent. Submit to cancel it. To keep it, add a receiver with the same name before then."
+          }
+        }
+      }
     }
   },
   "exceptions": {
@@ -353,6 +364,9 @@
     },
     "empty_message": {
       "message": "Say what the reminder is about."
+    },
+    "plan_not_yours": {
+      "message": "You may not change plan {plan_id}. Ask the person who made it, or an administrator."
     }
   },
   "common": {
@@ -402,7 +416,18 @@
     "reminder_cancelled_title": "Reminder cancelled",
     "reminder_cancelled_message": "The reminder \"{summary}\" for {receiver} (due {due}) was cancelled: {reason}.",
     "reminder_target_missing_title": "Reminder needs attention",
-    "reminder_target_missing_message": "The reminder \"{summary}\" (due {due}) goes to {entity}, which no longer exists. It will not be sent unless the receiver is added back. You can cancel it under Settings → Repairs."
+    "reminder_target_missing_message": "The reminder \"{summary}\" (due {due}) goes to {entity}, which no longer exists. It will not be sent unless the receiver is added back. You can cancel it under Settings → Repairs.",
+    "reason_not_running": "Home Assistant was not running at {at}",
+    "reason_cancelled_action": "cancelled with the fuops.cancel action",
+    "reason_cancelled_voice": "cancelled by voice",
+    "error_entity_gone": "the entity no longer exists: {entities}",
+    "error_blocked": "{action} is blocked now",
+    "error_timeout": "the action did not finish in time",
+    "error_not_confirmed": "not confirmed: {states}",
+    "error_receiver_gone": "the reminder receiver {receiver} no longer exists",
+    "error_unexpected": "unexpected error: {error}",
+    "reminder_time_changed_title": "Reminder time not changed",
+    "reminder_time_changed_message": "The calendar event for the reminder \"{summary}\" was moved to {moved_to}, but FUOPS keeps the planned time {due}. To change the time, cancel the reminder and plan it again."
   },
   "config_subentries": {
     "receiver": {
@@ -425,7 +450,7 @@
             "default": "Default receiver"
           },
           "data_description": {
-            "name": "What the receiver is called, like a person's name. Voice requests can name it (\"minn Maja på …\").",
+            "name": "What the receiver is called, like a person's name. Voice requests can name it (\"minn Kari på …\").",
             "notify_entity": "Send with notify.send_message, for example a ntfy topic.",
             "notify_action": "An old-style notify action, for example notify.mobile_app_phone for the companion app.",
             "data": "Optional extra data for the notify action, like a notification channel or priority.",
@@ -449,7 +474,7 @@
             "default": "Default receiver"
           },
           "data_description": {
-            "name": "What the receiver is called, like a person's name. Voice requests can name it (\"minn Maja på …\").",
+            "name": "What the receiver is called, like a person's name. Voice requests can name it (\"minn Kari på …\").",
             "notify_entity": "Send with notify.send_message, for example a ntfy topic.",
             "notify_action": "An old-style notify action, for example notify.mobile_app_phone for the companion app.",
             "data": "Optional extra data for the notify action, like a notification channel or priority.",

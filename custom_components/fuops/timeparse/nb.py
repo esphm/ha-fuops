@@ -179,9 +179,12 @@ REWRITES = (
     (re.compile(r"\bikveld\b"), "i kveld"),
     (re.compile(r"\binatt\b"), "i natt"),
     (re.compile(r"\bi\s+ettermiddag\b"), "i_ettermiddag"),
+    (re.compile(r"\bi\s+formiddag\b"), "i_formiddag"),
     (re.compile(r"\b(jan|feb|mar|apr|jun|jul|aug|sept|sep|okt|nov|des)\."), r"\1"),
 )
 
+CLOCK_END_RE = re.compile(r"(\b(?:kl|halv|over|på|kvart)\s+\d{1,2}(?:[:.]\d{2})?)\.$")
+DECIMAL_RE = re.compile(r"^\d+\.\d+$")
 ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}")
 CLOCK_RE = re.compile(r"^(\d{1,2})(?:[:.](\d{2}))?$")
 COMPACT_CLOCK_RE = re.compile(r"^(\d{1,2})(\d{2})$")
@@ -202,9 +205,17 @@ class PartOfDay(Enum):
 
 # 12-hour hours that move to the afternoon/evening for a part-of-day word.
 PM_HOURS = {
-    PartOfDay.AFTERNOON: range(1, 7),
+    PartOfDay.AFTERNOON: range(1, 8),
     PartOfDay.EVENING: range(1, 12),
     PartOfDay.NIGHT: range(9, 12),
+}
+# Hours (24 h) that a part-of-day word allows; anything else is a contradiction.
+PART_HOURS = {
+    PartOfDay.MORNING: set(range(4, 12)),
+    PartOfDay.FORENOON: set(range(6, 13)),
+    PartOfDay.AFTERNOON: set(range(12, 20)),
+    PartOfDay.EVENING: {*range(16, 24), 0},
+    PartOfDay.NIGHT: {*range(20, 24), *range(7)},
 }
 
 
@@ -313,6 +324,13 @@ class _Scanner:
             return None
         if word in TENS and (following := self.peek(offset + 1)) in DIGIT_WORDS:
             return value + DIGIT_WORDS[following], 2
+        if (
+            word in DIGIT_WORDS
+            and self.peek(offset + 1) == "og"
+            and (tens := self.peek(offset + 2)) in TENS
+        ):
+            # Old-style counting: "fem og tjue" is 25.
+            return TENS[tens] + DIGIT_WORDS[word], 3
         return value, 1
 
     def ordinal(self) -> tuple[int, int] | None:
@@ -389,6 +407,9 @@ class _Scanner:
             self.pos += 2
             unit = UNITS[following]
             return 1.5 * unit, False
+        if word is not None and DECIMAL_RE.match(word) and following in UNITS:
+            self.pos += 2
+            return float(word) * UNITS[following], False
         if (number := self.number()) is None:
             return None
         value, used = number
@@ -453,8 +474,14 @@ class _Scanner:
         }
         singles = {
             "formiddag": (PartOfDay.FORENOON, False),
+            "i_formiddag": (PartOfDay.FORENOON, True),
             "ettermiddag": (PartOfDay.AFTERNOON, False),
             "i_ettermiddag": (PartOfDay.AFTERNOON, True),
+            # After a day: "i morgen kveld", "fredag kveld", "lørdag morgen".
+            "kveld": (PartOfDay.EVENING, False),
+            "morgen": (PartOfDay.MORNING, False),
+            "natt": (PartOfDay.NIGHT, False),
+            "tidlig": (PartOfDay.MORNING, False),
         }
         if word is not None and following is not None and (word, following) in pairs:
             part, today = pairs[(word, following)]
@@ -496,7 +523,7 @@ class _Scanner:
                     or (self.pos > 0 and self.words[self.pos - 1] == "kl")
                 )
             )
-            if dotted_time:
+            if dotted_time or (match.group(3) and not YEAR_RE.match(match.group(3))):
                 return False
             self.pos += 1
             year = int(match.group(3)) if match.group(3) else None
@@ -591,7 +618,9 @@ class _Scanner:
         word = self.peek()
         if word is None:
             return None
-        if match := CLOCK_RE.match(word):
+        if (match := CLOCK_RE.match(word)) and (
+            has_kl or match.group(2) or int(match.group(1)) <= 23
+        ):
             hour_text, minute_text = match.group(1), match.group(2)
             self.pos += 1
             hour = int(hour_text)
@@ -600,7 +629,7 @@ class _Scanner:
         elif has_kl and (match := COMPACT_CLOCK_RE.match(word)):
             self.pos += 1
             hour, minute = int(match.group(1)), int(match.group(2))
-            leading_zero = True
+            leading_zero = word.startswith("0") or hour > 12
         elif (number := self.number()) is not None and (has_kl or number[0] <= 23):
             hour, used = number
             self.pos += used
@@ -609,10 +638,11 @@ class _Scanner:
         else:
             return None
         if minute is None:
-            following = self.number()
+            offset = 1 if has_kl and self.peek() == "og" else 0
+            following = self.number(offset)
             if following is not None and (has_kl or hour >= 13) and following[0] >= 10:
                 minute = following[0]
-                self.pos += following[1]
+                self.pos += offset + following[1]
         minute = minute or 0
         if not 0 <= hour <= 23 or not 0 <= minute <= 59:
             raise TimeParseError(
@@ -667,6 +697,15 @@ def _localize(
     return first.astimezone(UTC).astimezone(zone)
 
 
+def _passed(value: datetime, now: datetime) -> bool:
+    """Return True if ``value`` is not after ``now``, compared as instants.
+
+    Comparing two times in the same zone ignores ``fold``, which would treat the
+    second 02:30 of a DST fall-back night as the first one.
+    """
+    return value.astimezone(UTC) <= now.astimezone(UTC)
+
+
 def _date_name(value: date) -> str:
     return f"{value.day} {MONTH_NAMES_EN[value.month - 1]} {value.year}"
 
@@ -695,27 +734,43 @@ class NorwegianParser:
         if ISO_RE.match(cleaned):
             return self.parse_iso(text.strip(), cleaned, now)
 
-        phrase = _Scanner(cleaned.split()).scan()
-        if phrase.unknown:
-            words = " ".join(phrase.unknown)
+        try:
+            phrase = _Scanner(cleaned.split()).scan()
+            if phrase.unknown:
+                words = " ".join(phrase.unknown)
+                raise TimeParseError(
+                    ParseErrorReason.UNKNOWN_WORDS,
+                    f"FUOPS did not understand these words in the time: {words}",
+                    words=words,
+                )
+            parsed = self.resolve(phrase, cleaned, now, options)
+        except OverflowError:
             raise TimeParseError(
-                ParseErrorReason.UNKNOWN_WORDS,
-                f"FUOPS did not understand these words in the time: {words}",
-                words=words,
-            )
-        return self.resolve(phrase, cleaned, now, options)
+                ParseErrorReason.INVALID_TIME,
+                f"{text.strip()} is too far ahead",
+                time=text.strip(),
+            ) from None
+        return ParsedTime(
+            parsed.due,
+            parsed.kind,
+            parsed.normalized_text,
+            tuple(dict.fromkeys(parsed.assumptions)),
+        )
 
     @staticmethod
     def clean(text: str) -> str:
         """Lowercase, fix speech-to-text spellings and drop punctuation."""
-        cleaned = text.strip().lower().replace("é", "e").replace(",", " ")
-        cleaned = re.sub(r"[!?]+", " ", cleaned)
+        cleaned = text.strip().lower().replace("é", "e")
+        cleaned = re.sub(r"(\d),(\d)", r"\1.\2", cleaned)  # 2,5 timer
+        cleaned = re.sub(r"[,;!?«»\"“”]+", " ", cleaned)
         cleaned = re.sub(r"(?<!\d)\.(?=\s|$)", " ", cleaned)
         cleaned = re.sub(
             r"(\d{1,2}[./]\d{1,2}(?:[./]\d{4})?)\.(?=\s|$)", r"\1", cleaned
         )
         for pattern, replacement in REWRITES:
             cleaned = pattern.sub(replacement, cleaned)
+        # A sentence-final full stop after a clock time ("Klokka 8.").
+        cleaned = CLOCK_END_RE.sub(r"\1", cleaned.strip())
         return " ".join(cleaned.split())
 
     @staticmethod
@@ -734,7 +789,7 @@ class NorwegianParser:
             due = _localize(value.date(), value.time(), now, assumptions)
         else:
             due = value.astimezone(now.tzinfo)
-        if due <= now:
+        if _passed(due, now):
             raise TimeParseError(
                 ParseErrorReason.PAST_DATE,
                 f"{raw} is in the past",
@@ -776,6 +831,7 @@ class NorwegianParser:
             )
         if clock.midnight and (phrase.day is not None or phrase.weekday is not None):
             raise _conflict(cleaned)
+        explicit_day = phrase.day is not None
 
         wall = self.wall_time(clock, phrase.part, options, assumptions)
         today = now.date()
@@ -784,16 +840,16 @@ class NorwegianParser:
             return _localize(day, wall, now, assumptions)
 
         day = phrase.day
-        if day is None and phrase.part_implies_today:
-            # "i natt" before 09:00 is the coming night, unless it is already
-            # that night (said between midnight and 06:00).
+        if day is None and phrase.part_implies_today and not clock.midnight:
+            # "i natt"/"i kveld" after midnight is the coming night, unless it is
+            # already that night (said between midnight and 06:00).
             night_after_midnight = (
-                phrase.part is PartOfDay.NIGHT
+                phrase.part in (PartOfDay.NIGHT, PartOfDay.EVENING)
                 and wall.hour < 9
                 and now.time() >= time(6, 0)
             )
             day = Day(DayKind.TOMORROW if night_after_midnight else DayKind.TODAY)
-            if day.kind is DayKind.TODAY and at(today) <= now:
+            if day.kind is DayKind.TODAY and _passed(at(today), now):
                 raise TimeParseError(
                     ParseErrorReason.TODAY_PASSED,
                     f"{wall:%H:%M} today has already passed",
@@ -804,6 +860,13 @@ class NorwegianParser:
             target = self.resolve_day(day, wall, now, assumptions)
             if phrase.weekday is not None and target.weekday() != phrase.weekday:
                 raise self.weekday_mismatch(target, phrase.weekday)
+            if (
+                explicit_day
+                and phrase.part in (PartOfDay.EVENING, PartOfDay.NIGHT)
+                and wall.hour < 7
+            ):
+                # "i morgen kveld kl 12": the midnight after that evening.
+                target += timedelta(days=1)
             return ParsedTime(
                 at(target), TimeKind.ABSOLUTE, cleaned, tuple(assumptions)
             )
@@ -814,14 +877,27 @@ class NorwegianParser:
                 target = monday + timedelta(days=phrase.weekday)
             else:
                 target = today + timedelta(days=(phrase.weekday - today.weekday()) % 7)
-                if at(target) <= now:
+                if _passed(at(target), now):
                     target += timedelta(days=7)
                     assumptions.append(Assumption.NEXT_WEEK)
             return ParsedTime(
                 at(target), TimeKind.ABSOLUTE, cleaned, tuple(assumptions)
             )
 
-        if at(today) > now and not clock.midnight:
+        second = datetime.combine(today, wall).replace(tzinfo=now.tzinfo, fold=1)
+        if not clock.midnight and _passed(at(today), now) and not _passed(second, now):
+            # Clocks fell back and the first pass of this time is over: the
+            # second pass is still ahead today.
+            return ParsedTime(
+                second.astimezone(UTC).astimezone(now.tzinfo),
+                TimeKind.ABSOLUTE,
+                cleaned,
+                (
+                    *(a for a in assumptions if a is not Assumption.DST_FOLD),
+                    Assumption.TODAY,
+                ),
+            )
+        if not _passed(at(today), now) and not clock.midnight:
             assumptions.append(Assumption.TODAY)
             return ParsedTime(at(today), TimeKind.ABSOLUTE, cleaned, tuple(assumptions))
         assumptions.append(Assumption.TOMORROW)
@@ -837,12 +913,19 @@ class NorwegianParser:
     ) -> time:
         """Apply part-of-day words or the daytime rule to a 12-hour time."""
         hour = clock.hour
-        if clock.twelve_hour and part is not None:
-            assumptions.append(Assumption.PART_OF_DAY)
-            if part is PartOfDay.NIGHT and hour == 12:
-                hour = 0
-            elif hour in PM_HOURS.get(part, ()):
-                hour += 12
+        if part is not None:
+            if clock.twelve_hour:
+                assumptions.append(Assumption.PART_OF_DAY)
+                if part in (PartOfDay.NIGHT, PartOfDay.EVENING) and hour == 12:
+                    hour = 0
+                elif hour in PM_HOURS.get(part, ()):
+                    hour += 12
+            if not clock.midnight and hour not in PART_HOURS[part]:
+                raise TimeParseError(
+                    ParseErrorReason.CONFLICT,
+                    f"{hour:02d}:{clock.minute:02d} is not in that part of the day",
+                    text=f"{hour:02d}:{clock.minute:02d}",
+                )
         elif clock.twelve_hour and options.daytime_rule:
             said = time(hour, clock.minute)
             if options.daytime_start <= said <= options.daytime_end:
@@ -856,7 +939,7 @@ class NorwegianParser:
         """Return the calendar day for an explicit day."""
         today = now.date()
         if day.kind is DayKind.TODAY:
-            if _localize(today, wall, now, []) <= now:
+            if _passed(_localize(today, wall, now, []), now):
                 raise TimeParseError(
                     ParseErrorReason.TODAY_PASSED,
                     f"{wall:%H:%M} today has already passed",
@@ -891,7 +974,7 @@ class NorwegianParser:
                 target = date(day.year, day.month, day.day)
             except ValueError:
                 raise invalid() from None
-            if _localize(target, wall, now, []) <= now:
+            if _passed(_localize(target, wall, now, []), now):
                 raise TimeParseError(
                     ParseErrorReason.PAST_DATE,
                     f"{_date_name(target)} {wall:%H:%M} is in the past",
@@ -904,7 +987,7 @@ class NorwegianParser:
                 target = date(year, day.month, day.day)
             except ValueError:
                 continue
-            if _localize(target, wall, now, []) > now:
+            if not _passed(_localize(target, wall, now, []), now):
                 if year != today.year:
                     assumptions.append(Assumption.NEXT_YEAR)
                 return target

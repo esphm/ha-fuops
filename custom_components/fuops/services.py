@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.const import ATTR_ENTITY_ID, ENTITY_MATCH_ALL
 from homeassistant.core import (
     HomeAssistant,
@@ -92,6 +93,36 @@ def service_error(err: FuopsValidationError) -> ServiceValidationError:
     )
 
 
+async def async_check_plan_access(
+    hass: HomeAssistant, manager: FuopsManager, user_id: str | None, plan_id: str
+) -> None:
+    """Check that the calling user may cancel or run the plan.
+
+    Allowed: an admin, the plan's creator, a user who may control all its
+    targets, and calls without a user (automations).
+    """
+    if user_id is None:
+        return
+    plan = manager.get(plan_id)
+    user = await hass.auth.async_get_user(user_id)
+    if user is None:
+        raise FuopsValidationError(
+            "unknown_user", "The user who asked for the plan does not exist"
+        )
+    if user.is_admin or user_id == plan.created_by_user_id:
+        return
+    if plan.entity_ids and all(
+        user.permissions.check_entity(entity_id, POLICY_CONTROL)
+        for entity_id in plan.entity_ids
+    ):
+        return
+    raise FuopsValidationError(
+        "plan_not_yours",
+        f"{user.name} may not change plan {plan_id}",
+        plan_id=plan_id,
+    )
+
+
 def get_manager(hass: HomeAssistant) -> FuopsManager:
     """Return the manager of the loaded config entry, or raise."""
     entries = hass.config_entries.async_loaded_entries(DOMAIN)
@@ -155,8 +186,16 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 FuopsValidationError("cancel_what", "Give a plan ID or an entity ID")
             )
         try:
+            for plan_id in plan_ids:
+                await async_check_plan_access(
+                    hass, manager, call.context.user_id, plan_id
+                )
             cancelled = [
-                plan_summary(await manager.async_cancel(plan_id, "Cancelled by action"))
+                plan_summary(
+                    await manager.async_cancel(
+                        plan_id, manager.notifier.text("reason_cancelled_action")
+                    )
+                )
                 for plan_id in plan_ids
             ]
         except FuopsValidationError as err:
@@ -195,6 +234,9 @@ def async_setup_services(hass: HomeAssistant) -> None:
     async def run_now(call: ServiceCall) -> ServiceResponse:
         manager = get_manager(hass)
         try:
+            await async_check_plan_access(
+                hass, manager, call.context.user_id, call.data[ATTR_PLAN_ID]
+            )
             plan = await manager.async_run_now(call.data[ATTR_PLAN_ID])
         except FuopsValidationError as err:
             raise service_error(err) from None

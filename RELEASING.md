@@ -17,10 +17,11 @@ they are listed at the top of the release notes.
 
 1. `main` is current and the **Validate** workflow passes.
 2. Run `scripts/dev` and `scripts/dev hassfest` locally.
-3. Update `version` in `custom_components/fuops/manifest.json` and move the
-   `Unreleased` section of `CHANGELOG.md` to the new version. If the release needs a
-   newer Home Assistant, raise `homeassistant` in `hacs.json` and the
-   `pytest-homeassistant` pin in `requirements_test.txt` together.
+3. Update `version` in `custom_components/fuops/manifest.json` and in
+   `pyproject.toml`, and move the `Unreleased` section of `CHANGELOG.md` to the new
+   version. If the release needs a newer Home Assistant, raise `homeassistant` in
+   `hacs.json`, `MIN_HA_VERSION` in `const.py` and the `pytest-homeassistant` pin in
+   `requirements_test.txt` together.
 4. If the plan store format changed, bump `STORAGE_VERSION` (or the minor version)
    and add a migration with a test.
 5. Commit, for example `Release 0.2.0`, then tag and push:

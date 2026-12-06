@@ -25,6 +25,7 @@ from homeassistant.core import (
     HomeAssistant,
     callback,
 )
+from homeassistant.exceptions import Unauthorized, UnknownUser
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
@@ -39,6 +40,7 @@ from homeassistant.util.ulid import ulid_now
 
 from .const import (
     ACTION_TIMEOUT,
+    ALWAYS_BLOCKED_DOMAINS,
     CLEANUP_INTERVAL,
     CONF_BLOCKED_ACTIONS,
     CONF_DAYTIME_END,
@@ -82,6 +84,7 @@ from .validator import (
     ActionValidator,
     CheckedAction,
     FuopsValidationError,
+    is_blocked,
     result_matches,
 )
 
@@ -102,6 +105,10 @@ class CalendarSink(Protocol):
 
     async def async_remove(self, plan: Plan) -> None:
         """Delete the event."""
+
+    @property
+    def entity_id(self) -> str:
+        """Return the calendar the events are written to."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +175,7 @@ class NewPlan:
     utterance: str | None = None
     language: str | None = None
     assumptions: tuple[str, ...] = ()
+    created_by_name: str | None = None
 
 
 async def async_wait_for_result(
@@ -254,8 +262,8 @@ class FuopsManager:
                 elif now - plan.run_at <= self.grace_for(plan):
                     self._start_run(plan.plan_id)
                 else:
-                    plan.reason = (
-                        f"Home Assistant was not running at {format_time(plan.run_at)}"
+                    plan.reason = self.notifier.text(
+                        "reason_not_running", at=format_time(plan.run_at)
                     )
                     self._finish(plan, PlanState.MISSED, now)
                     changed.append(
@@ -267,6 +275,7 @@ class FuopsManager:
                     )
         self.started = True
         self._cleanup(now)
+        await self._async_move_calendar_events()
         await self._async_save()
         for plan, kind, extra in changed:
             await self.notifier.async_notify(plan, kind, **extra)
@@ -284,6 +293,37 @@ class FuopsManager:
         """Return how late a plan may still run after a restart."""
         return self.settings.reminder_grace if plan.is_reminder else self.settings.grace
 
+    async def _async_move_calendar_events(self) -> None:
+        """Re-add active plans whose event is in another (older) calendar.
+
+        A changed calendar choice must never look like deleted events. Events in
+        the old calendar are left there.
+        """
+        sink = self.calendar_sink
+        for plan in self.active_plans():
+            if plan.calendar_event_uid is None and sink is None:
+                continue
+            if sink is not None and plan.calendar_entity_id == sink.entity_id:
+                continue
+            if (
+                sink is not None
+                and plan.calendar_entity_id is None
+                and (plan.calendar_event_uid is not None)
+            ):
+                # Saved by v0.2.0, which did not record the calendar: it is this one.
+                plan.calendar_entity_id = sink.entity_id
+                continue
+            plan.calendar_event_uid = None
+            plan.calendar_entity_id = None
+            if sink is not None:
+                try:
+                    plan.calendar_event_uid = await sink.async_add(plan)
+                    plan.calendar_entity_id = sink.entity_id
+                except Exception:
+                    _LOGGER.exception(
+                        "Could not add plan %s to the calendar", plan.plan_id
+                    )
+
     async def async_unload(self) -> None:
         """Cancel every timer, listener and running task."""
         for unsub in self._unsubs:
@@ -292,10 +332,16 @@ class FuopsManager:
         for cancel in self._timers.values():
             cancel()
         self._timers.clear()
-        for task in self._tasks:
-            task.cancel()
         if self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+            # A reload (for example after changing options) must not cut a run
+            # short: that would leave the plan "running" and later "unknown".
+            _done, pending = await asyncio.wait(
+                self._tasks, timeout=ACTION_TIMEOUT + self.settings.verify_timeout
+            )
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
         self._tasks.clear()
 
     # --- queries ---
@@ -357,6 +403,7 @@ class FuopsManager:
             language=new.language,
             assumptions=list(new.assumptions),
             due_utc=due,
+            created_by_name=new.created_by_name,
             **fields,
         )
 
@@ -437,6 +484,7 @@ class FuopsManager:
         if self.calendar_sink is not None:
             try:
                 plan.calendar_event_uid = await self.calendar_sink.async_add(plan)
+                plan.calendar_entity_id = self.calendar_sink.entity_id
             except Exception:
                 _LOGGER.exception("Could not add plan %s to the calendar", plan.plan_id)
                 warnings.append(
@@ -511,7 +559,7 @@ class FuopsManager:
                 state=plan.state.value,
             )
         self._cancel_timer(plan_id)
-        await self._async_run(plan_id)
+        await self._start_run(plan_id)
         return plan
 
     # --- running ---
@@ -531,12 +579,13 @@ class FuopsManager:
         self._timers.pop(plan_id, None)
         self._start_run(plan_id)
 
-    def _start_run(self, plan_id: str) -> None:
+    def _start_run(self, plan_id: str) -> asyncio.Task[None]:
         task = self.entry.async_create_background_task(
             self.hass, self._async_run(plan_id), f"{DOMAIN} run {plan_id}"
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     async def _async_run(self, plan_id: str) -> None:
         """Run a plan once, check the result and plan a retry if needed."""
@@ -550,7 +599,15 @@ class FuopsManager:
             self._signal()
 
         started = dt_util.utcnow()
-        result, error, retry = await self._async_attempt(plan)
+        try:
+            result, error, retry = await self._async_attempt(plan)
+        except Exception as err:
+            _LOGGER.exception("Unexpected error while running plan %s", plan_id)
+            result, error, retry = (
+                AttemptResult.ERROR,
+                self.notifier.text("error_unexpected", error=str(err) or repr(err)),
+                False,
+            )
         plan.attempts.append(Attempt(at=started, result=result, error=error))
 
         if result in (AttemptResult.SUCCEEDED, AttemptResult.SENT):
@@ -568,8 +625,10 @@ class FuopsManager:
             plan.state = PlanState.RETRY_WAIT
             plan.next_attempt_utc = next_at
             plan.reason = error
-            await self._async_save()
             self._schedule(plan)
+            await self._async_save()
+            if self._was_cancelled(plan):
+                return  # Cancelled while saving; the cancel already notified.
             await self.notifier.async_notify(
                 plan,
                 NoticeKind.RETRYING,
@@ -606,7 +665,15 @@ class FuopsManager:
         if missing:
             return (
                 AttemptResult.ERROR,
-                f"The entity no longer exists: {', '.join(missing)}",
+                self.notifier.text("error_entity_gone", entities=", ".join(missing)),
+                False,
+            )
+        if plan.domain in ALWAYS_BLOCKED_DOMAINS or is_blocked(
+            plan.action, self.settings.blocked
+        ):
+            return (
+                AttemptResult.ERROR,
+                self.notifier.text("error_blocked", action=plan.action),
                 False,
             )
         try:
@@ -625,7 +692,10 @@ class FuopsManager:
                     context=context,
                 )
         except TimeoutError:
-            return AttemptResult.ERROR, "The action did not finish in time", True
+            return AttemptResult.ERROR, self.notifier.text("error_timeout"), True
+        except (Unauthorized, UnknownUser) as err:
+            # Retrying cannot fix a missing user or a missing permission.
+            return AttemptResult.ERROR, str(err) or type(err).__name__, False
         except Exception as err:  # noqa: BLE001 - any action error is recorded
             return AttemptResult.ERROR, str(err) or type(err).__name__, True
 
@@ -648,18 +718,24 @@ class FuopsManager:
             states = ", ".join(
                 f"{entity_id} is {self._state_text(entity_id)}" for entity_id in failed
             )
-            return AttemptResult.CHECK_FAILED, f"Not confirmed: {states}", True
+            return (
+                AttemptResult.CHECK_FAILED,
+                self.notifier.text("error_not_confirmed", states=states),
+                True,
+            )
         return AttemptResult.SUCCEEDED, None, False
 
     async def _async_deliver(
         self, plan: Plan
     ) -> tuple[AttemptResult, str | None, bool]:
         """Send a reminder once. Sent is success; an error is retried."""
-        receiver = get_receiver(self.entry, plan.receiver_id)
+        receiver = get_receiver(self.entry, plan.receiver_id, plan.receiver_name)
         if receiver is None:
             return (
                 AttemptResult.ERROR,
-                f"The reminder receiver {plan.receiver_name} no longer exists",
+                self.notifier.text(
+                    "error_receiver_gone", receiver=plan.receiver_name or "?"
+                ),
                 False,
             )
         message = plan.message or plan.summary
@@ -682,9 +758,16 @@ class FuopsManager:
         except TimeoutError:
             # A slow script has started; sending again could repeat the reminder.
             return AttemptResult.SENT, None, False
+        except (Unauthorized, UnknownUser) as err:
+            return AttemptResult.ERROR, str(err) or type(err).__name__, False
         except Exception as err:  # noqa: BLE001 - any delivery error is recorded
             return AttemptResult.ERROR, str(err) or type(err).__name__, True
         return AttemptResult.SENT, None, False
+
+    @staticmethod
+    def _was_cancelled(plan: Plan) -> bool:
+        """Return True if the plan stopped being active (read after an await)."""
+        return not plan.is_active
 
     def _state_text(self, entity_id: str) -> str:
         state = self.hass.states.get(entity_id)
@@ -701,18 +784,31 @@ class FuopsManager:
     # --- targets: renames and removals ---
 
     def _missing_targets(self, plan: Plan) -> list[str]:
-        """Follow renames and return entities that no longer exist."""
+        """Follow renames and re-added entities; return entities that are gone.
+
+        Changes to a target are saved in the background.
+        """
         registry = er.async_get(self.hass)
         missing: list[str] = []
+        changed = False
         for target in plan.targets:
-            if target.registry_id:
-                entry = registry.async_get(target.registry_id)
-                if entry is None:
-                    missing.append(target.entity_id)
-                    continue
-                target.entity_id = entry.entity_id
-            elif self.hass.states.get(target.entity_id) is None:
+            entry = (
+                registry.async_get(target.registry_id) if target.registry_id else None
+            )
+            if entry is None:
+                # Removed and added back with the same entity ID: a new registry ID.
+                entry = registry.async_get(target.entity_id)
+                if entry is not None:
+                    target.registry_id = entry.id
+                    changed = True
+            if entry is not None:
+                if target.entity_id != entry.entity_id:
+                    target.entity_id = entry.entity_id
+                    changed = True
+            elif target.registry_id or self.hass.states.get(target.entity_id) is None:
                 missing.append(target.entity_id)
+        if changed:
+            self.entry.async_create_task(self.hass, self._async_save())
         return missing
 
     @callback
@@ -729,8 +825,15 @@ class FuopsManager:
                         target.entity_id = new
                         renamed = True
             if renamed:
-                self.hass.async_create_task(self._async_save())
+                self.entry.async_create_task(self.hass, self._async_save())
                 self._signal()
+        elif data["action"] == "create":
+            # An entity added back: its plans work again.
+            for plan in self.plans_for([data["entity_id"]]):
+                if not self._missing_targets(plan):
+                    ir.async_delete_issue(
+                        self.hass, DOMAIN, f"{ISSUE_TARGET_MISSING}_{plan.plan_id}"
+                    )
         elif data["action"] == "remove":
             for plan in self.plans_for([data["entity_id"]]):
                 self._report_missing(plan, data["entity_id"])
@@ -738,7 +841,10 @@ class FuopsManager:
     def _check_all_targets(self) -> None:
         for plan in self.active_plans():
             if plan.is_reminder:
-                if get_receiver(self.entry, plan.receiver_id) is None:
+                if (
+                    get_receiver(self.entry, plan.receiver_id, plan.receiver_name)
+                    is None
+                ):
                     self._report_missing(plan, plan.receiver_name or "?")
             elif missing := self._missing_targets(plan):
                 self._report_missing(plan, ", ".join(missing))
@@ -754,15 +860,18 @@ class FuopsManager:
             is_fixable=True,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
-            translation_key=ISSUE_TARGET_MISSING,
+            translation_key="receiver_missing"
+            if plan.is_reminder
+            else ISSUE_TARGET_MISSING,
             translation_placeholders={
                 "summary": plan.summary,
                 "entity": entity,
                 "due": format_time(plan.run_at),
             },
         )
-        self.hass.async_create_task(
-            self.notifier.async_notify(plan, NoticeKind.TARGET_MISSING, entity=entity)
+        self.entry.async_create_task(
+            self.hass,
+            self.notifier.async_notify(plan, NoticeKind.TARGET_MISSING, entity=entity),
         )
 
     # --- calendar, events, cleanup ---
@@ -770,7 +879,11 @@ class FuopsManager:
     async def _async_calendar_update(
         self, plan: Plan, *, removed: bool = False
     ) -> None:
-        if self.calendar_sink is None or plan.calendar_event_uid is None:
+        if (
+            self.calendar_sink is None
+            or plan.calendar_event_uid is None
+            or plan.calendar_entity_id != self.calendar_sink.entity_id
+        ):
             return
         try:
             if removed:
@@ -788,6 +901,7 @@ class FuopsManager:
             EVENT_PLAN,
             {
                 "plan_id": plan.plan_id,
+                "kind": plan.kind.value,
                 "state": plan.state.value,
                 "action": plan.action,
                 "entity_id": plan.entity_ids[0] if plan.entity_ids else None,
@@ -795,6 +909,7 @@ class FuopsManager:
                 "summary": plan.summary,
                 "due": plan.due_utc.isoformat(),
                 "reason": plan.reason,
+                "receiver": plan.receiver_name,
             },
             context=Context(user_id=plan.created_by_user_id, parent_id=plan.context_id),
         )

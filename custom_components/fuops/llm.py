@@ -363,7 +363,9 @@ class CancelTool(llm.Tool):
                 },
                 error=True,
             )
-        plan = await manager.async_cancel(candidates[0].plan_id, "Cancelled by voice")
+        plan = await manager.async_cancel(
+            candidates[0].plan_id, manager.notifier.text("reason_cancelled_voice")
+        )
         return llm.ToolResult(data={"cancelled": plan_summary(plan)})
 
     @staticmethod

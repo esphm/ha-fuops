@@ -5,6 +5,60 @@ All notable changes to this project are documented in this file. The project use
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-06
+
+Fixes from a full review. No changes needed after updating.
+
+### Fixed
+
+- Action data can no longer widen the target: `area_id`, `device_id`, `floor_id`,
+  `label_id` and `exclude` inside `data` are rejected, like `entity_id`. Before,
+  they could reach entities that are not exposed to Assist or that the user may
+  not control.
+- Changing the mirrored calendar no longer cancels every active plan. Active plans
+  get a new event in the chosen calendar; events in the old one stay there.
+- An entity that is removed and added back with the same entity ID is found
+  again, and its Repairs issue is closed. A reminder receiver added back with the
+  same name is found again.
+- A plan is checked against the blocked-actions list again when it runs.
+- An unexpected error during a run ends the plan as failed with a notification,
+  instead of leaving it "running" until the next restart.
+- A plan cancelled while a retry was being saved no longer shows "retrying".
+- Reloading FUOPS (for example after changing options) waits for a running plan
+  to finish instead of cutting it off, which left it "unknown".
+- A missing permission or a removed user is no longer retried.
+- The calendar mirror check survives a plan that starts running during the
+  check, finds moved events up to 7 days away, and cleans up its memory.
+- The "Planned by" line in calendar events was always empty.
+- Time phrases:
+  - Part-of-day words now always give the right half of the day:
+    `kl 12 i kveld` is midnight, `kl 7 på ettermiddagen` is 19:00.
+  - A time that does not fit the part of day (`kl 8 i natt`) is rejected.
+  - A final full stop from speech-to-text is accepted (`Klokka 8.`).
+  - Very large delays give an error instead of a crash.
+  - During the DST fall-back night, a time in the second pass of the repeated
+    hour is no longer treated as passed.
+- The routing of delayed commands to the built-in agent never answers with
+  silence.
+
+### Added
+
+- Time phrases: `i formiddag`, `i morgen kveld`, `fredag kveld`, `lørdag
+  morgen`, `tidlig i morgen`, `midnatt i kveld`, `kl 8 og 30`, `om fem og tjue
+  minutter` (old-style numbers), `om 2,5 timer`, and quoted phrases.
+- `fuops.cancel` and `fuops.run_now` check that the user may change the plan (an
+  administrator, the person who made it, or someone who may control all its
+  entities).
+- Plans made by voice check the user's permissions when they are made, not only
+  when they run.
+- The `fuops_plan` event has `kind` and `receiver`. Reminders have their own
+  "event moved" text and Repairs issue. Icon for `fuops.remind`.
+- Reasons and errors in notifications and the logbook are translated.
+
+### Changed
+
+- Examples and tests use neutral names.
+
 ## [0.2.0] - 2026-12-05
 
 ### Added
@@ -56,6 +110,7 @@ First release.
 - Brand icon and logo (`brand/`), rendered from `brand-src/` with
   `scripts/render-brand.py`.
 
-[Unreleased]: https://github.com/esphm/ha-fuops/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/esphm/ha-fuops/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/esphm/ha-fuops/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/esphm/ha-fuops/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/esphm/ha-fuops/releases/tag/v0.1.0

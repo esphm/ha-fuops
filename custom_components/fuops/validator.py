@@ -35,6 +35,19 @@ from .models import Expected, Target
 
 ACTION_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
+# Keys that would widen the target past the checked entities if put in `data`.
+TARGET_KEYS = frozenset(
+    {
+        "area_id",
+        "device_id",
+        "entity_id",
+        "exclude",
+        "floor_id",
+        "label_id",
+        "target",
+    }
+)
+
 # Field → state attribute that lists the allowed values.
 OPTION_FIELDS = {
     "hvac_mode": "hvac_modes",
@@ -225,6 +238,13 @@ class ActionValidator:
         domains = set(query.domains) or filter_domains
         if filter_domains:
             domains = domains & filter_domains if domains else filter_domains
+            if not domains:
+                raise FuopsValidationError(
+                    "action_not_supported",
+                    f"{action} cannot be used on {', '.join(query.domains)} devices",
+                    action=action,
+                    entity=", ".join(query.domains),
+                )
         constraints = intent.MatchTargetsConstraints(
             name=query.name,
             area_name=query.area,
@@ -345,7 +365,7 @@ class ActionValidator:
     ) -> None:
         """Run the data through the action's own schema."""
         domain, name = split_action(action)
-        if ATTR_ENTITY_ID in data or "target" in data:
+        if TARGET_KEYS & set(data):
             raise FuopsValidationError(
                 "target_in_data",
                 "Give the target separately, not inside the action data",
@@ -515,6 +535,8 @@ def expected_result(domain: str, name: str, data: Mapping[str, Any]) -> Expected
     if domain in SENT_ONLY_DOMAINS:
         return None
     if name == "turn_on":
+        if data.get("brightness_pct") == 0 or data.get("brightness") == 0:
+            return Expected(states=[STATE_OFF])
         return Expected(not_states=NOT_ON)
     if name == "turn_off":
         return Expected(states=[STATE_OFF])

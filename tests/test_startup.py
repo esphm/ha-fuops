@@ -205,6 +205,7 @@ async def test_missing_target_fails_without_retry(
 ) -> None:
     plan = manager.plans["future"]
     plan.targets[0].entity_id = "input_boolean.gone"
+    plan.targets[0].registry_id = None
     manager._check_all_targets()
     assert issue_registry.async_get_issue(DOMAIN, "target_missing_future")
     await manager.async_run_now("future")

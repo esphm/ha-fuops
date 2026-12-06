@@ -13,7 +13,7 @@ body:
     id: fuops-version
     attributes:
       label: FUOPS version
-      placeholder: 0.1.0
+      placeholder: 0.2.1
     validations:
       required: true
   - type: input

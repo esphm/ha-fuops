@@ -91,7 +91,7 @@ async def test_action_timeout_is_retried(
         await manager.async_run_now(plan_id)
     result = manager.plans[plan_id]
     assert result.state is PlanState.RETRY_WAIT
-    assert result.attempts[0].error == "The action did not finish in time"
+    assert result.attempts[0].error == "the action did not finish in time"
 
 
 async def test_invalid_data_at_run_time_fails_without_retry(

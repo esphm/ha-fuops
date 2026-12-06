@@ -32,7 +32,7 @@ def calls(hass: HomeAssistant) -> dict[str, list[ServiceCall]]:
     """Mock the delivery actions and record their calls."""
     return {
         "phone": async_mock_service(hass, "notify", "mobile_app_phone"),
-        "script": async_mock_service(hass, "script", "remind_maja"),
+        "script": async_mock_service(hass, "script", "remind_kari"),
         "send_message": async_mock_service(hass, "notify", "send_message"),
     }
 
@@ -48,20 +48,20 @@ def receiver(title: str, *, default: bool = False, **data: Any) -> ConfigSubentr
 
 @pytest.fixture
 def entry(hass_admin_user: Any) -> MockConfigEntry:
-    """FUOPS with three receivers: Espen (default), Maja (script), ntfy."""
+    """FUOPS with three receivers: Ola (default), Kari (script), ntfy."""
     return MockConfigEntry(
         domain=DOMAIN,
         data={"calendar_mode": "own", "calendar_name": "Planned actions"},
         subentries_data=[
             receiver(
-                "Espen",
+                "Ola",
                 default=True,
                 notify_action="notify.mobile_app_phone",
                 data={"channel": "Reminders"},
                 users=[hass_admin_user.id],
             ),
             receiver(
-                "Maja", script="script.remind_maja", devices=["kitchen-satellite"]
+                "Kari", script="script.remind_kari", devices=["kitchen-satellite"]
             ),
             receiver("ntfy", notify_entity="notify.ntfy_info"),
         ],
@@ -104,7 +104,7 @@ async def test_default_receiver_gets_it_on_time(
         hass, when="om 15 minutter", message="Ta ut søppelet", title="Søppel"
     )
     assert response["kind"] == "reminder"
-    assert response["receiver"] == "Espen"
+    assert response["receiver"] == "Ola"
     assert response["summary"] == "Søppel"
     assert hass.states.get("sensor.fuops_active_plans").state == "1"
 
@@ -125,20 +125,20 @@ async def test_default_receiver_gets_it_on_time(
 async def test_named_receiver_and_self_words(
     hass: HomeAssistant, calls: dict[str, list[ServiceCall]], manager: FuopsManager
 ) -> None:
-    maja = await remind(
-        hass, when="om 5 minutter", message="Lad telefonen", receiver="maja"
+    kari = await remind(
+        hass, when="om 5 minutter", message="Lad telefonen", receiver="kari"
     )
-    assert maja["receiver"] == "Maja"
+    assert kari["receiver"] == "Kari"
     me = await remind(hass, when="om 6 minutter", message="Ring", receiver="meg")
-    assert me["receiver"] == "Espen"
+    assert me["receiver"] == "Ola"
     ntfy = await remind(hass, when="om 7 minutter", message="Post", receiver="NTFY")
     assert ntfy["receiver"] == "ntfy"
 
-    await manager.async_run_now(maja["plan_id"])
+    await manager.async_run_now(kari["plan_id"])
     call = calls["script"][0].data
     assert call["title"] == "Lad telefonen"
     assert call["message"] == "Lad telefonen"
-    assert call["plan_id"] == maja["plan_id"]
+    assert call["plan_id"] == kari["plan_id"]
     assert call["due"]
     await manager.async_run_now(ntfy["plan_id"])
     assert calls["send_message"][0].data == {
@@ -162,7 +162,7 @@ async def test_receiver_by_user_and_by_device(
         return_response=True,
         context=Context(user_id=hass_admin_user.id),
     )
-    assert by_user["receiver"] == "Espen"
+    assert by_user["receiver"] == "Ola"
 
     llm_context = llm.LLMContext(
         platform="test",
@@ -180,14 +180,14 @@ async def test_receiver_by_user_and_by_device(
         )
     )
     assert not result.error
-    assert result.data["receiver"] == "Maja"
+    assert result.data["receiver"] == "Kari"
     assert result.data["due_text"].endswith("08:00")
 
 
 @pytest.mark.parametrize(
     ("data", "key"),
     [
-        ({"receiver": "Ola"}, "receiver_not_found"),
+        ({"receiver": "Per"}, "receiver_not_found"),
         ({"message": "  "}, "empty_message"),
         ({"when": "snart"}, "time_unknown_words"),
     ],
@@ -219,7 +219,7 @@ async def test_unreachable_and_unavailable_receivers(
 ) -> None:
     # No mocked services: the script and the notify action do not exist.
     with pytest.raises(ServiceValidationError) as err:
-        await remind(hass, when="om 5 minutter", message="Hei", receiver="Maja")
+        await remind(hass, when="om 5 minutter", message="Hei", receiver="Kari")
     assert err.value.translation_key == "receiver_unreachable"
     hass.states.async_set("notify.ntfy_info", "unavailable")
     response = await remind(hass, when="om 5 minutter", message="Hei", receiver="ntfy")
@@ -232,14 +232,14 @@ async def test_no_receivers_or_no_default(
     entry = MockConfigEntry(
         domain=DOMAIN,
         data={"calendar_mode": "own"},
-        subentries_data=[receiver("Maja", script="script.remind_maja")],
+        subentries_data=[receiver("Kari", script="script.remind_kari")],
     )
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     with pytest.raises(ServiceValidationError) as err:
         await remind(hass, when="om 5 minutter", message="Hei")
     assert err.value.translation_key == "no_default_receiver"
-    assert err.value.translation_placeholders == {"names": "Maja"}
+    assert err.value.translation_placeholders == {"names": "Kari"}
 
     for subentry_id in list(entry.subentries):
         hass.config_entries.async_remove_subentry(entry, subentry_id)
@@ -268,14 +268,16 @@ async def test_failed_delivery_is_retried(
     title, message = notifications[f"fuops_{plan_id}"]
     assert title == "Reminder not sent – retrying"
     assert "Phone not registered" in message
-    assert "for Espen" in message
+    assert "for Ola" in message
 
     await advance(hass, freezer, timedelta(minutes=1, seconds=1))
     assert manager.plans[plan_id].state is PlanState.SUCCEEDED
     assert f"fuops_{plan_id}" not in notifications
 
 
-def stored_reminder(plan_id: str, due: Any, receiver_id: str) -> dict[str, Any]:
+def stored_reminder(
+    plan_id: str, due: Any, receiver_id: str, receiver_name: str = "Ola"
+) -> dict[str, Any]:
     return {
         "plan_id": plan_id,
         "created_at": (dt_util.utcnow() - timedelta(hours=1)).isoformat(),
@@ -294,7 +296,7 @@ def stored_reminder(plan_id: str, due: Any, receiver_id: str) -> dict[str, Any]:
         "title": "Søppel",
         "message": "Ta ut søppelet",
         "receiver_id": receiver_id,
-        "receiver_name": "Espen",
+        "receiver_name": receiver_name,
     }
 
 
@@ -306,7 +308,7 @@ async def test_reminder_grace_after_restart(
     devices: None,
     notifications: dict[str, tuple[str, str]],
 ) -> None:
-    espen = next(s.subentry_id for s in entry.subentries.values() if s.title == "Espen")
+    ola = next(s.subentry_id for s in entry.subentries.values() if s.title == "Ola")
     now = dt_util.utcnow()
     hass_storage[STORAGE_KEY] = {
         "version": 1,
@@ -314,9 +316,9 @@ async def test_reminder_grace_after_restart(
         "key": STORAGE_KEY,
         "data": {
             "plans": [
-                stored_reminder("late", now - timedelta(minutes=20), espen),
-                stored_reminder("missed", now - timedelta(minutes=40), espen),
-                stored_reminder("gone", now + timedelta(hours=1), "deleted"),
+                stored_reminder("late", now - timedelta(minutes=20), ola),
+                stored_reminder("missed", now - timedelta(minutes=40), ola),
+                stored_reminder("gone", now + timedelta(hours=1), "deleted", "Removed"),
             ]
         },
     }
@@ -390,13 +392,13 @@ async def test_calendar_and_diagnostics(
     state = hass.states.get("calendar.fuops_planned_actions")
     assert state is not None
     assert state.attributes["message"] == "🔔 Søppel"
-    assert "Receiver: Espen" in state.attributes["description"]
+    assert "Receiver: Ola" in state.attributes["description"]
 
     result = await get_diagnostics_for_config_entry(hass, hass_client, entry)
     plan = result["plans"][0]
     assert plan["message"] == "**REDACTED**"
     assert plan["summary"] == "**REDACTED**"
-    assert {r["name"] for r in result["receivers"]} == {"Espen", "Maja", "ntfy"}
+    assert {r["name"] for r in result["receivers"]} == {"Ola", "Kari", "ntfy"}
 
 
 async def _receiver_flow(hass: HomeAssistant, entry_id: str) -> Any:
@@ -416,24 +418,24 @@ async def test_receiver_flow(
     flow_id = result["flow_id"]
     configure = hass.config_entries.subentries.async_configure
 
-    result = await configure(flow_id, {"name": "Ola"})
+    result = await configure(flow_id, {"name": "Per"})
     assert result["errors"] == {"base": "one_delivery"}
     result = await configure(
-        flow_id, {"name": "espen", "notify_entity": "notify.ntfy_info", "default": True}
+        flow_id, {"name": "ola", "notify_entity": "notify.ntfy_info", "default": True}
     )
     assert result["errors"] == {"name": "name_taken", "default": "default_taken"}
-    result = await configure(flow_id, {"name": "Ola", "notify_action": "notify.nope"})
+    result = await configure(flow_id, {"name": "Per", "notify_action": "notify.nope"})
     assert result["errors"] == {"notify_action": "notify_action_not_found"}
     result = await configure(
         flow_id,
-        {"name": "Ola", "script": "script.remind_maja", "data": {"x": 1}},
+        {"name": "Per", "script": "script.remind_kari", "data": {"x": 1}},
     )
     assert result["errors"] == {"data": "data_needs_notify_action"}
-    result = await configure(flow_id, {"name": " Ola ", "script": "script.remind_maja"})
+    result = await configure(flow_id, {"name": " Per ", "script": "script.remind_kari"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    ola = next(s for s in entry.subentries.values() if s.title == "Ola")
-    assert ola.data == {
-        "script": "script.remind_maja",
+    per = next(s for s in entry.subentries.values() if s.title == "Per")
+    assert per.data == {
+        "script": "script.remind_kari",
         "users": [],
         "devices": [],
         "default": False,
@@ -441,13 +443,13 @@ async def test_receiver_flow(
 
     result = await hass.config_entries.subentries.async_init(
         (entry.entry_id, "receiver"),
-        context={"source": "reconfigure", "subentry_id": ola.subentry_id},
+        context={"source": "reconfigure", "subentry_id": per.subentry_id},
     )
     result = await configure(
-        result["flow_id"], {"name": "Ola N", "notify_entity": "notify.ntfy_info"}
+        result["flow_id"], {"name": "Per N", "notify_entity": "notify.ntfy_info"}
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    ola = entry.subentries[ola.subentry_id]
-    assert ola.title == "Ola N"
-    assert ola.data["notify_entity"] == "notify.ntfy_info"
+    per = entry.subentries[per.subentry_id]
+    assert per.title == "Per N"
+    assert per.data["notify_entity"] == "notify.ntfy_info"

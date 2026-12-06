@@ -9,6 +9,7 @@ not applied (the plan keeps its time); the user gets a notification instead.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import datetime, timedelta
 import logging
 from typing import TYPE_CHECKING
@@ -29,6 +30,7 @@ from .calendar import event_description, event_title
 from .const import EVENT_DURATION, MIRROR_CHECK_INTERVAL, MIRROR_CONFIRM_AFTER
 from .models import Plan
 from .notifier import NoticeKind, format_time
+from .validator import FuopsValidationError
 
 if TYPE_CHECKING:
     from .manager import FuopsManager
@@ -36,6 +38,8 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 WRITABLE = CalendarEntityFeature.CREATE_EVENT | CalendarEntityFeature.DELETE_EVENT
+# How far an event may be moved and still be found (moving never changes the plan).
+FETCH_WINDOW = timedelta(days=7)
 
 
 def calendar_entity(hass: HomeAssistant, entity_id: str) -> CalendarEntity | None:
@@ -82,7 +86,7 @@ class CalendarMirror:
     async def _fetch(self, entity: CalendarEntity, plan: Plan) -> list[CalendarEvent]:
         start = dt_util.as_local(plan.due_utc)
         return await entity.async_get_events(
-            self.hass, start - timedelta(days=1), start + timedelta(days=1)
+            self.hass, start - FETCH_WINDOW, start + FETCH_WINDOW
         )
 
     async def async_add(self, plan: Plan) -> str | None:
@@ -93,7 +97,7 @@ class CalendarMirror:
             dtstart=start,
             dtend=start + EVENT_DURATION,
             summary=event_title(self.manager.notifier, plan),
-            description=event_description(self.manager.notifier, plan, ""),
+            description=event_description(self.manager.notifier, plan),
         )
         for event in await self._fetch(entity, plan):
             if event.uid and plan.plan_id in (event.description or ""):
@@ -119,7 +123,7 @@ class CalendarMirror:
                 "dtstart": start,
                 "dtend": start + EVENT_DURATION,
                 "summary": event_title(self.manager.notifier, plan),
-                "description": event_description(self.manager.notifier, plan, ""),
+                "description": event_description(self.manager.notifier, plan),
             },
         )
 
@@ -134,10 +138,17 @@ class CalendarMirror:
         entity = calendar_entity(self.hass, self.entity_id)
         if entity is None or state is None or state.state == STATE_UNAVAILABLE:
             return
-        for plan in self.manager.active_plans():
-            uid = plan.calendar_event_uid
-            if uid is None:
+        active = self.manager.active_plans()
+        uids = {plan.calendar_event_uid for plan in active}
+        for stale in [uid for uid in self._missing_since if uid not in uids]:
+            self._missing_since.pop(stale)
+        self._time_warned &= {uid for uid in uids if uid is not None}
+        for plan in active:
+            if plan.calendar_event_uid is None or (
+                plan.calendar_entity_id != self.entity_id
+            ):
                 continue
+            uid = plan.calendar_event_uid
             try:
                 events = await self._fetch(entity, plan)
             except Exception:
@@ -150,12 +161,15 @@ class CalendarMirror:
                 first = self._missing_since.setdefault(uid, dt_util.utcnow())
                 if dt_util.utcnow() - first >= MIRROR_CONFIRM_AFTER:
                     self._missing_since.pop(uid, None)
-                    await self.manager.async_cancel(
-                        plan.plan_id,
-                        self.manager.notifier.text("reason_calendar_deleted"),
-                        notify=True,
-                        from_calendar=True,
-                    )
+                    if not plan.is_active:
+                        continue  # Started running during this check.
+                    with suppress(FuopsValidationError):
+                        await self.manager.async_cancel(
+                            plan.plan_id,
+                            self.manager.notifier.text("reason_calendar_deleted"),
+                            notify=True,
+                            from_calendar=True,
+                        )
                 continue
             self._missing_since.pop(uid, None)
             start = event.start

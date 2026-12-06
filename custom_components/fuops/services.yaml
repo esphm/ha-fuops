@@ -38,7 +38,7 @@ remind:
       selector:
         text:
     receiver:
-      example: "Espen"
+      example: "Kari"
       selector:
         text:
     language:

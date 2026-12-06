@@ -121,7 +121,7 @@ class Plan:
     calendar_event_uid: str | None = None
     finished_at: datetime | None = None
     reason: str | None = None
-    """Why the plan was cancelled, failed or missed, in English."""
+    """Why the plan was cancelled, failed or missed (translated when made)."""
     kind: PlanKind = PlanKind.ACTION
     message: str | None = None
     """Reminders: the text to send."""
@@ -130,6 +130,10 @@ class Plan:
     receiver_id: str | None = None
     """Reminders: the receiver's config subentry ID."""
     receiver_name: str | None = None
+    created_by_name: str | None = None
+    """Name of the person who made the plan, for the calendar and notifications."""
+    calendar_entity_id: str | None = None
+    """The external calendar that holds ``calendar_event_uid``."""
 
     @property
     def is_reminder(self) -> bool:
@@ -213,6 +217,8 @@ class Plan:
             "title": self.title,
             "receiver_id": self.receiver_id,
             "receiver_name": self.receiver_name,
+            "created_by_name": self.created_by_name,
+            "calendar_entity_id": self.calendar_entity_id,
         }
 
     @classmethod
@@ -267,6 +273,8 @@ class Plan:
             title=data.get("title"),
             receiver_id=data.get("receiver_id"),
             receiver_name=data.get("receiver_name"),
+            created_by_name=data.get("created_by_name"),
+            calendar_entity_id=data.get("calendar_entity_id"),
         )
 
 

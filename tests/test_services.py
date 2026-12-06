@@ -96,12 +96,12 @@ async def test_select_option_is_checked(
         hass,
         "om et kvarter",
         "input_select.select_option",
-        {"entity_id": "input_select.status"},
-        {"option": "Gjest"},
+        {"entity_id": "input_select.house_mode"},
+        {"option": "Guest"},
     )
     await advance(hass, freezer, timedelta(minutes=16))
     assert manager.plans[response["plan_id"]].state is PlanState.SUCCEEDED
-    assert hass.states.get("input_select.status").state == "Gjest"
+    assert hass.states.get("input_select.house_mode").state == "Guest"
 
 
 async def test_script_is_sent_only(
@@ -147,7 +147,7 @@ async def test_check_failed_retries_then_fails(
     assert len(plan.attempts) == 4
     title, message = notifications[f"fuops_{plan_id}"]
     assert title == "Planned action failed"
-    assert "Not confirmed: fake.device is off" in message
+    assert "not confirmed: fake.device is off" in message
 
 
 async def test_error_retries_and_then_succeeds(
@@ -258,7 +258,7 @@ async def test_other_plans_for_the_same_target_are_listed(
         (
             "om 5 minutter",
             "input_boolean.turn_on",
-            {"entity_id": "input_select.status"},
+            {"entity_id": "input_select.house_mode"},
             {},
             "action_not_supported",
         ),
@@ -272,7 +272,7 @@ async def test_other_plans_for_the_same_target_are_listed(
         (
             "om 5 minutter",
             "input_select.select_option",
-            {"entity_id": "input_select.status"},
+            {"entity_id": "input_select.house_mode"},
             {"option": "Ferie"},
             "invalid_option",
         ),

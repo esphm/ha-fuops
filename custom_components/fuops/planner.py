@@ -57,6 +57,7 @@ async def async_plan(manager: FuopsManager, request: PlanRequest) -> dict[str, A
     parsed = parse_time(manager, request.when, request.language)
     validator = manager.validator
     description = await validator.async_check_action(request.action)
+    user_id = request.context.user_id if request.context else None
     if request.query is not None:
         entity_ids = validator.resolve_voice_targets(
             request.action,
@@ -67,9 +68,8 @@ async def async_plan(manager: FuopsManager, request: PlanRequest) -> dict[str, A
         )
     else:
         entity_ids = list(dict.fromkeys(request.entity_ids))
-        await validator.async_check_permissions(
-            request.context.user_id if request.context else None, entity_ids
-        )
+    # The plan runs as this user later, so check now instead of failing then.
+    await validator.async_check_permissions(user_id, entity_ids)
     checked = await validator.async_check(
         request.action, entity_ids, request.data, description
     )
@@ -83,6 +83,7 @@ async def async_plan(manager: FuopsManager, request: PlanRequest) -> dict[str, A
             utterance=request.utterance,
             language=request.language,
             assumptions=tuple(a.value for a in parsed.assumptions),
+            created_by_name=await _user_name(manager, user_id),
         ),
     )
     return {
@@ -144,6 +145,9 @@ async def async_remind(manager: FuopsManager, request: RemindRequest) -> dict[st
             utterance=request.utterance,
             language=request.language,
             assumptions=tuple(a.value for a in parsed.assumptions),
+            created_by_name=await _user_name(
+                manager, request.context.user_id if request.context else None
+            ),
         ),
         warnings,
     )
@@ -152,6 +156,13 @@ async def async_remind(manager: FuopsManager, request: RemindRequest) -> dict[st
         "assumptions": [a.value for a in parsed.assumptions],
         "warnings": warnings,
     }
+
+
+async def _user_name(manager: FuopsManager, user_id: str | None) -> str | None:
+    if user_id is None:
+        return None
+    user = await manager.hass.auth.async_get_user(user_id)
+    return user.name if user else None
 
 
 def plan_summary(plan: Plan) -> dict[str, Any]:

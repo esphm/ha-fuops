@@ -58,8 +58,9 @@ def event_title(notifier: Notifier, plan: Plan) -> str:
     return title
 
 
-def event_description(notifier: Notifier, plan: Plan, by: str) -> str:
+def event_description(notifier: Notifier, plan: Plan) -> str:
     """Return the event description with everything about the plan."""
+    by = plan.created_by_name or notifier.text("unknown_user")
     if plan.is_reminder:
         return notifier.text(
             "event_description_reminder",
@@ -82,14 +83,14 @@ def event_description(notifier: Notifier, plan: Plan, by: str) -> str:
     )
 
 
-def plan_event(notifier: Notifier, plan: Plan, by: str = "") -> CalendarEvent:
+def plan_event(notifier: Notifier, plan: Plan) -> CalendarEvent:
     """Return a 15-minute calendar event for a plan."""
     start = dt_util.as_local(plan.due_utc)
     return CalendarEvent(
         start=start,
         end=start + EVENT_DURATION,
         summary=event_title(notifier, plan),
-        description=event_description(notifier, plan, by),
+        description=event_description(notifier, plan),
         uid=plan.plan_id,
     )
 

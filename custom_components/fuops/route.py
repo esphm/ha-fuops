@@ -129,8 +129,9 @@ async def async_setup_routing(
         speech = await async_handle_delayed_command(
             hass, manager, run_variables["trigger"]
         )
+        # None lets Home Assistant give its usual answer instead of silence.
         return ScriptRunResult(
-            conversation_response=speech, service_response=None, variables={}
+            conversation_response=speech or None, service_response=None, variables={}
         )
 
     config = await async_validate_trigger_config(

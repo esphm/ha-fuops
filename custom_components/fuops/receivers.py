@@ -87,9 +87,19 @@ def receivers(entry: ConfigEntry[Any]) -> list[Receiver]:
     )
 
 
-def get_receiver(entry: ConfigEntry[Any], receiver_id: str | None) -> Receiver | None:
-    """Return a receiver by its subentry ID."""
-    return next((r for r in receivers(entry) if r.receiver_id == receiver_id), None)
+def get_receiver(
+    entry: ConfigEntry[Any], receiver_id: str | None, name: str | None = None
+) -> Receiver | None:
+    """Return a receiver by its subentry ID, or one added again with the same name."""
+    configured = receivers(entry)
+    for receiver in configured:
+        if receiver.receiver_id == receiver_id:
+            return receiver
+    if name:
+        for receiver in configured:
+            if receiver.name.casefold() == name.casefold():
+                return receiver
+    return None
 
 
 def resolve_receiver(

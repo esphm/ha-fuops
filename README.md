@@ -40,7 +40,7 @@ itself, its texts and its tools are in English, and other languages can be added
 - **Checks the result** where it can (did the heater actually turn on?), and
   retries on failure (by default after 1, 5 and 15 minutes).
 - **One notification per plan,** updated in place: done, failed and retrying,
-  missed, or result unknown.
+  missed, or result unknown. Reminders only get one when something goes wrong.
 - **Reminders** with the same time phrases, sent to *reminder receivers*: the
   companion app, ntfy, any notify entity or action, or your own script. Reminders
   survive restarts too; one that was due while Home Assistant was down is still
@@ -94,7 +94,7 @@ or channel). Each receiver has a name and **exactly one** way to send:
 
 Who gets a reminder, in this order:
 
-1. the receiver named in the request ("minn Maja på …"), never a guess;
+1. the receiver named in the request ("minn Kari på …"), never a guess;
 2. the receiver linked to the person asking (**People**);
 3. the receiver linked to the device asked on, for example a voice satellite (**Devices**);
 4. the **default** receiver.
@@ -135,8 +135,9 @@ agent still picks the built-in tool, add this to its instructions:
 
 ```text
 For any request to do something later or at a future time, always use
-fuops__schedule and pass the user's time words unchanged. Never use
-intent__schedule_command or timers to run commands later.
+fuops__schedule and pass the user's time words unchanged. For a request to be
+reminded, use fuops__remind the same way. Never use intent__schedule_command or
+timers to run commands later.
 ```
 
 **"Prefer handling commands locally".** With this pipeline setting, Home
@@ -158,7 +159,7 @@ Examples (Norwegian):
 | Rullegardinene opp på lørdag kvart over åtte | `cover.open_cover`, Saturday 08:15 |
 | Minn meg på å ta ut søppelet om 15 minutter | a reminder to your receiver in 15 minutes |
 | Påminnelse om tannlegen på fredag klokka ni | a reminder, Friday 09:00 |
-| Minn Maja på å lade telefonen klokka ti i kveld | a reminder to the receiver "Maja", today 22:00 |
+| Minn Kari på å lade telefonen klokka ti i kveld | a reminder to the receiver "Kari", today 22:00 |
 | Hva er planlagt? / Avlys varmepumpa i morgen | `fuops__list` / `fuops__cancel` |
 
 Make sure the devices are **exposed** to Assist (**Settings** → **Voice
@@ -172,7 +173,7 @@ assistants** → **Expose**); aliases work the same as for direct voice control.
 | Delay with time | `om to dager klokka 8` |
 | Clock | `kl 16`, `klokka 16:30`, `16.30`, `seksten tretti`, `halv fire`, `kvart over/på fire`, `ti på fem`, `fem på halv fem`, `midnatt`, `midt på dagen` |
 | Day | `i dag`, `i morgen` (`imorgen`, `i morra`, `i mårra`), `i overmorgen`, `på fredag`, `førstkommende fredag`, `neste fredag` |
-| Part of day | `i kveld`, `i natt`, `i morgen tidlig`, `om morgenen`, `formiddag`, `ettermiddag`, `om kvelden` |
+| Part of day | `i kveld`, `i natt`, `i morgen tidlig`, `tidlig i morgen`, `i morgen kveld`, `fredag kveld`, `om morgenen`, `i formiddag`, `i ettermiddag`, `om kvelden`. A time that does not fit the part of day (`kl 8 i natt`) is rejected. |
 | Date | `24. desember`, `den tjuefjerde desember`, `24.12`, `24/12`, `24. des 2027` |
 | Machine time | ISO 8601, like `2026-12-24T16:00` (for automations) |
 
@@ -227,13 +228,14 @@ clear message, and nothing is saved.
 
 | Entity | |
 |---|---|
-| `calendar.fuops_planned_actions` | The FUOPS calendar (when chosen in setup). |
+| `calendar.fuops_planned_actions` | The FUOPS calendar (when chosen in setup; the entity ID follows the name you gave it). |
 | `sensor.fuops_active_plans` | Number of active plans; attribute `plans` lists the next 20. |
 | `sensor.fuops_next_plan` | When the next plan runs; attribute `summary`. |
 
-The event `fuops_plan` fires on every state change of a plan (`plan_id`, `state`,
-`action`, `entity_ids`, `summary`, `due`, `reason`), for the logbook and for your
-own automations.
+The event `fuops_plan` fires on every state change of a plan (`plan_id`, `kind`
+(`action` or `reminder`), `state`, `action`, `entity_id`, `entity_ids`, `summary`,
+`due`, `reason`, `receiver`), for the logbook and for your own automations. For a
+reminder, `action` is empty and `entity_ids` is an empty list.
 
 ## How it works
 
@@ -247,6 +249,17 @@ command). After the action, FUOPS waits for the device to show the result:
 automations count as done when the call returns; they are only retried after an
 error, never after a missing result.
 
+A reminder follows the same states. When it is due, FUOPS calls its receiver once;
+an error is retried, and "sent" is success. A missing permission or a removed user
+is never retried. Before every run FUOPS checks again that the entity still
+exists (following renames, and entities removed and added back), that the action
+is not blocked in the meantime, and that the data still passes the action's
+schema.
+
+Who may cancel or run a plan with an action: an administrator, the person who
+made it, or someone who may control all its entities. Automations and scripts
+(no user) always may.
+
 ## Limitations
 
 - Time phrases: Norwegian Bokmål only in this version.
@@ -255,6 +268,10 @@ error, never after a missing result.
   see whether the phone showed it. No snooze or "done" buttons yet.
 - To change a plan's time, cancel it and plan it again.
 - Voice can only plan, list and cancel plans for entities exposed to Assist.
+  Reminders have no entity, so anyone who can talk to the assistant can list and
+  cancel every reminder.
+- Reminder texts and plan summaries are stored as said; the plan summary
+  ("Turn on: Heater") is English.
 - A plan made by voice on a satellite runs without a user, like the voice command
   itself would.
 - Holiday names (`julaften`, `17. mai`) are not understood yet.
@@ -263,6 +280,8 @@ error, never after a missing result.
 
 ## Troubleshooting
 
+- **A reminder was not sent:** the notification says why. Check the receiver on
+  the FUOPS integration page, and that its notify entity, action or script exists.
 - **The agent says it cannot plan, or uses a timer:** check that the agent has
   *Assist* enabled, and add the instruction line from [Voice](#voice).
 - **"om 15 minutter" starts a timer instead:** turn on *Send delayed voice

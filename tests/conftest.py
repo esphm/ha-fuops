@@ -30,7 +30,7 @@ from custom_components.fuops.manager import FuopsManager
 EXPOSED = (
     "input_boolean.heater",
     "input_boolean.guest_light",
-    "input_select.status",
+    "input_select.house_mode",
     "input_number.level",
     "script.noop",
     "fake.device",
@@ -111,7 +111,10 @@ async def devices(hass: HomeAssistant, fake: FakeDevice) -> None:
         "input_select",
         {
             "input_select": {
-                "status": {"name": "Status", "options": ["Hjemme", "Borte", "Gjest"]}
+                "house_mode": {
+                    "name": "House mode",
+                    "options": ["Home", "Away", "Guest"],
+                }
             }
         },
     )

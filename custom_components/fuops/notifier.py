@@ -69,9 +69,11 @@ class Notifier:
 
     async def async_plan_placeholders(self, plan: Plan) -> dict[str, str]:
         """Return the placeholders every plan notification can use."""
-        by = ""
-        if plan.created_by_user_id and (
-            user := await self.hass.auth.async_get_user(plan.created_by_user_id)
+        by = plan.created_by_name or ""
+        if (
+            not by
+            and plan.created_by_user_id
+            and (user := await self.hass.auth.async_get_user(plan.created_by_user_id))
         ):
             by = user.name or ""
         return {

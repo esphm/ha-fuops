@@ -29,6 +29,9 @@
     },
     "run_now": {
       "service": "mdi:play"
+    },
+    "remind": {
+      "service": "mdi:bell-plus"
     }
   }
 }
