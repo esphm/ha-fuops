@@ -11,6 +11,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .const import MAX_SENSOR_PLANS
 from .entity import FuopsEntity
+from .models import Plan
 from .planner import plan_summary
 
 if TYPE_CHECKING:
@@ -48,7 +49,7 @@ class ActivePlansSensor(FuopsEntity, SensorEntity):
         """Return the next plans, at most 20."""
         return {
             "plans": [
-                plan_summary(plan)
+                plan_summary(plan, self.manager)
                 for plan in self.manager.active_plans()[:MAX_SENSOR_PLANS]
             ]
         }
@@ -64,16 +65,19 @@ class NextPlanSensor(FuopsEntity, SensorEntity):
         """Create the sensor."""
         super().__init__(entry, "next_plan")
 
+    def _timed(self) -> list[Plan]:
+        return [plan for plan in self.manager.active_plans() if not plan.awaits_trigger]
+
     @property
     def native_value(self) -> datetime | None:
-        """Return when the next plan runs."""
-        plans = self.manager.active_plans()
+        """Return when the next plan runs (person reminders have no time)."""
+        plans = self._timed()
         return plans[0].run_at if plans else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the next plan's summary and ID."""
-        plans = self.manager.active_plans()
+        plans = self._timed()
         if not plans:
             return {"summary": None, "plan_id": None}
         return {"summary": plans[0].summary, "plan_id": plans[0].plan_id}

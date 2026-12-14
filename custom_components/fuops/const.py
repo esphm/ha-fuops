@@ -9,7 +9,7 @@ MIN_HA_VERSION: Final = "2026.12.0"
 
 STORAGE_KEY: Final = "fuops.plans"
 STORAGE_VERSION: Final = 1
-STORAGE_MINOR_VERSION: Final = 2
+STORAGE_MINOR_VERSION: Final = 3
 
 # Config entry data (setup and reconfigure flow)
 CONF_CALENDAR_MODE: Final = "calendar_mode"
@@ -88,6 +88,9 @@ EVENT_DURATION: Final = timedelta(minutes=15)
 REMINDER_LATE_AFTER: Final = timedelta(minutes=1)
 CLEANUP_INTERVAL: Final = timedelta(hours=1)
 MAX_SENSOR_PLANS: Final = 20
+# "For N hours": how long the first step may last.
+MIN_DURATION: Final = timedelta(minutes=1)
+MAX_DURATION: Final = timedelta(days=365)
 
 SIGNAL_PLANS_UPDATED: Final = "fuops_plans_updated"
 EVENT_PLAN: Final = "fuops_plan"

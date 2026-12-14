@@ -1,6 +1,6 @@
 [project]
 name = "ha-fuops"
-version = "0.2.1"
+version = "0.3.0"
 description = "FUOPS – Planned Actions: schedule any Home Assistant action or a reminder for a future time, by voice."
 readme = "README.md"
 license = "MIT"

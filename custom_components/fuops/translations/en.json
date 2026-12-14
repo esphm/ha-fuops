@@ -117,16 +117,21 @@
       "next_plan": {
         "name": "Next plan"
       }
+    },
+    "todo": {
+      "reminders": {
+        "name": "Reminders"
+      }
     }
   },
   "services": {
     "schedule": {
       "name": "Schedule",
-      "description": "Plans an action for a future time. The time, the target and the data are fully checked now; nothing is saved if a check fails.",
+      "description": "Plans an action for a future time, optionally for a while: it is undone afterwards. The time, the target and the data are fully checked now; nothing is saved if a check fails.",
       "fields": {
         "when": {
           "name": "When",
-          "description": "A time phrase in the given language, like \"i morgen klokka halv fire\", or an ISO date and time."
+          "description": "A time phrase in the given language, like \"i morgen klokka halv fire\", or an ISO date and time. Leave out together with a duration to start now."
         },
         "action": {
           "name": "Action",
@@ -139,6 +144,10 @@
         "language": {
           "name": "Language",
           "description": "Language of the time phrase. Defaults to the Home Assistant language."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Optional: undo the action after this long, like \"to timer\" or 02:00:00. Works for on/off, open/close and actions that set one value (an option, a mode, a number or a temperature), which is put back as it was before."
         }
       }
     },
@@ -192,11 +201,11 @@
     },
     "remind": {
       "name": "Remind",
-      "description": "Plans a reminder that is sent to a reminder receiver at a future time.",
+      "description": "Plans a reminder that is sent to a reminder receiver at a future time, or when a person arrives at or leaves a zone.",
       "fields": {
         "when": {
           "name": "When",
-          "description": "A time phrase in the given language, like \"i morgen klokka åtte\", or an ISO date and time."
+          "description": "A time phrase in the given language, like \"i morgen klokka åtte\", or an ISO date and time. Leave out for a person reminder."
         },
         "message": {
           "name": "Message",
@@ -213,6 +222,22 @@
         "language": {
           "name": "Language",
           "description": "Language of the time phrase. Defaults to the Home Assistant language."
+        },
+        "person": {
+          "name": "Person",
+          "description": "Person reminders: the person (name or entity ID) whose arrival or departure sends the reminder. Defaults to the calling user's person."
+        },
+        "event": {
+          "name": "Event",
+          "description": "Person reminders: arrive or leave. Defaults to arrive."
+        },
+        "zone": {
+          "name": "Zone",
+          "description": "Person reminders: the zone (name or entity ID). Defaults to home."
+        },
+        "until": {
+          "name": "Until",
+          "description": "Person reminders: drop the reminder if it was not sent by then, like \"i dag\" (end of today) or a time phrase."
         }
       }
     }
@@ -236,6 +261,17 @@
           "confirm": {
             "title": "Cancel the reminder?",
             "description": "The reminder \"{summary}\" is planned for {due}, but the receiver {entity} no longer exists, so it would not be sent. Submit to cancel it. To keep it, add a receiver with the same name before then."
+          }
+        }
+      }
+    },
+    "person_missing": {
+      "title": "A reminder waits for a removed person",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Cancel the reminder?",
+            "description": "The reminder \"{summary}\" is sent {due}, but {entity} no longer exists, so it would never be sent. Submit to cancel it. To keep it, add the person back with the same entity ID."
           }
         }
       }
@@ -367,6 +403,45 @@
     },
     "plan_not_yours": {
       "message": "You may not change plan {plan_id}. Ask the person who made it, or an administrator."
+    },
+    "when_required": {
+      "message": "Say when."
+    },
+    "invalid_duration": {
+      "message": "\"{duration}\" is not a duration, like \"to timer\"."
+    },
+    "duration_out_of_range": {
+      "message": "The duration must be between 1 minute and 365 days."
+    },
+    "no_undo": {
+      "message": "{action} cannot be undone afterwards, so it cannot be planned for a while."
+    },
+    "time_and_person": {
+      "message": "Give either a time or a person's arrival or departure, not both."
+    },
+    "person_not_found": {
+      "message": "No single person is called \"{name}\". People: {names}."
+    },
+    "person_needed": {
+      "message": "Say whose arrival or departure it is. People: {names}."
+    },
+    "zone_not_found": {
+      "message": "No zone is called \"{zone}\". Zones: {names}."
+    },
+    "invalid_event": {
+      "message": "\"{event}\" is not arrive or leave."
+    },
+    "cannot_move": {
+      "message": "Plan {plan_id} has no time of its own and cannot be moved."
+    },
+    "not_a_reminder": {
+      "message": "Plan {plan_id} is not a reminder."
+    },
+    "todo_needs_time": {
+      "message": "Give the reminder a date and a time."
+    },
+    "todo_finished": {
+      "message": "This reminder has already been sent or has ended."
     }
   },
   "common": {
@@ -427,7 +502,22 @@
     "error_receiver_gone": "the reminder receiver {receiver} no longer exists",
     "error_unexpected": "unexpected error: {error}",
     "reminder_time_changed_title": "Reminder time not changed",
-    "reminder_time_changed_message": "The calendar event for the reminder \"{summary}\" was moved to {moved_to}, but FUOPS keeps the planned time {due}. To change the time, cancel the reminder and plan it again."
+    "reminder_time_changed_message": "The calendar event for the reminder \"{summary}\" was moved to {moved_to}, but FUOPS keeps the planned time {due}. To change the time, cancel the reminder and plan it again.",
+    "trigger_arrive": "when {person} arrives at {zone}",
+    "trigger_leave": "when {person} leaves {zone}",
+    "trigger_until": "{trigger}, until {until}",
+    "reason_trigger_expired": "it was not triggered before {until}",
+    "reason_nothing_to_undo": "{entity} was already like that, so there is nothing to put back",
+    "reason_undo_unreadable": "the old value of {entity} could not be read, so it cannot be put back",
+    "reason_first_step": "the first step ({summary}) did not run",
+    "reason_todo_done": "ticked off in the to-do list",
+    "reason_todo_deleted": "deleted from the to-do list",
+    "error_nothing_read": "the old state was never read, so there is nothing to put back",
+    "todo_failed": "Not sent: {reason}",
+    "todo_missed": "Missed: {reason}",
+    "todo_unknown": "May not have been sent: Home Assistant stopped while sending it.",
+    "person_missing_title": "Reminder needs attention",
+    "person_missing_message": "The reminder \"{summary}\" is sent {due}, but {entity} no longer exists, so it will never be sent unless the person comes back. You can cancel it under Settings → Repairs."
   },
   "config_subentries": {
     "receiver": {
@@ -495,6 +585,14 @@
       },
       "abort": {
         "reconfigure_successful": "The receiver was changed."
+      }
+    }
+  },
+  "selector": {
+    "event": {
+      "options": {
+        "arrive": "Arrives",
+        "leave": "Leaves"
       }
     }
   }

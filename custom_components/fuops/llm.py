@@ -35,8 +35,11 @@ PROMPT = (
     "Planned actions (FUOPS): for any request to do something later or at a "
     "future time (in some minutes or hours, tomorrow, on a weekday, on a date, at "
     "a clock time), always call fuops__schedule and pass the user's own time "
-    "words unchanged in `when`. For a request to be reminded later, call "
-    "fuops__remind the same way. Never calculate dates or times yourself, and "
+    'words unchanged in `when`. For "for N hours" (do it, then undo it), also '
+    "pass the duration words in `duration`. For a request to be reminded later, "
+    'call fuops__remind the same way; for "when I get home" or "when Kari '
+    'leaves", give `person` and `event` instead of `when`. Never calculate dates '
+    "or times yourself, and "
     "never use intent__schedule_command or timers to run commands later. Use "
     "fuops__list and fuops__cancel to read or cancel planned actions and "
     "reminders. Confirm with the time given in the tool result."
@@ -155,16 +158,25 @@ class ScheduleTool(llm.Tool):
         "Name the target like for device control (name, area, floor, domain). "
         "Everything is checked now: on an error, tell the user what is wrong and "
         "do not retry with guessed values. On success, confirm the time from "
-        "`due_text` and mention any assumptions or warnings."
+        "`due_text` and mention any assumptions or warnings. For a request to do "
+        "something for a while ('slå på varmeovnen i to timer'), pass the "
+        "duration words in `duration`: FUOPS undoes the action afterwards (see "
+        "`undo` in the result). Leave out `when` to start right away."
     )
     annotations = llm.ToolAnnotations(destructive=False, open_world=False)
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            probatio.Required(
+            probatio.Optional(
                 "when",
                 description="The user's time words exactly as said, e.g. "
-                "'om 15 minutter' or 'i morgen klokka halv fire'",
+                "'om 15 minutter' or 'i morgen klokka halv fire'. Leave out only "
+                "with `duration`, to start now",
+            ): str,
+            probatio.Optional(
+                "duration",
+                description="For how long, in the user's words, e.g. 'to timer'. "
+                "The action is undone afterwards",
             ): str,
             probatio.Required(
                 "action", description="Action as domain.action, e.g. light.turn_on"
@@ -188,7 +200,8 @@ class ScheduleTool(llm.Tool):
             return _not_loaded()
         args = tool_input.tool_args
         request = PlanRequest(
-            when=str(args["when"]),
+            when=str(args["when"]) if args.get("when") else None,
+            duration=str(args["duration"]) if args.get("duration") else None,
             action=str(args["action"]),
             data=dict(args.get("data") or {}),
             source=PlanSource.VOICE,
@@ -218,7 +231,11 @@ class RemindTool(llm.Tool):
         "language; never compute a date or time. `message` is what to remind "
         "about, in the user's language, without the time. `title` is a short "
         "title (2 to 4 words). Leave out `receiver` when the user means "
-        "themselves; give it only when the user names another person. On an "
+        "themselves; give it only when the user names another person. For a "
+        "reminder when someone arrives or leaves ('minn meg på pakken når jeg "
+        "kommer hjem', 'når Kari drar hjemmefra'), leave out `when` and give "
+        "`person` ('meg' for the user), `event` and, if not home, `zone`. "
+        "`until` (e.g. 'i dag') drops it if it has not happened by then. On an "
         "error, tell the user what is wrong. On success, confirm the time from "
         "`due_text` and who gets it."
     )
@@ -226,10 +243,27 @@ class RemindTool(llm.Tool):
     integration = DOMAIN
     parameters = probatio.Schema(
         {
-            probatio.Required(
+            probatio.Optional(
                 "when",
                 description="The user's time words exactly as said, e.g. "
-                "'om 15 minutter' or 'i morgen klokka åtte'",
+                "'om 15 minutter' or 'i morgen klokka åtte'. Leave out for a "
+                "person reminder",
+            ): str,
+            probatio.Optional(
+                "person",
+                description="Person reminders: whose arrival or departure; 'meg' "
+                "for the user",
+            ): str,
+            probatio.Optional(
+                "event", description="Person reminders: arrive or leave"
+            ): probatio.In(["arrive", "leave"]),
+            probatio.Optional(
+                "zone", description="Person reminders: the place, if not home"
+            ): str,
+            probatio.Optional(
+                "until",
+                description="Person reminders: the user's words for when to give "
+                "up, e.g. 'i dag'",
             ): str,
             probatio.Required(
                 "message", description="What to remind about, without the time"
@@ -253,7 +287,11 @@ class RemindTool(llm.Tool):
             return _not_loaded()
         args = tool_input.tool_args
         request = RemindRequest(
-            when=str(args["when"]),
+            when=str(args["when"]) if args.get("when") else None,
+            person=args.get("person"),
+            event=args.get("event"),
+            zone=args.get("zone"),
+            until=args.get("until"),
             message=str(args["message"]),
             title=args.get("title"),
             receiver=args.get("receiver"),
@@ -301,7 +339,7 @@ class ListTool(llm.Tool):
         return llm.ToolResult(
             data={
                 "plans": [
-                    plan_summary(plan)
+                    plan_summary(plan, manager)
                     for plan in plans
                     if _visible(hass, llm_context, plan)
                 ]
@@ -359,14 +397,14 @@ class CancelTool(llm.Tool):
                 data={
                     "error": "several_plans",
                     "message": "Several planned actions match; nothing was cancelled",
-                    "candidates": [plan_summary(plan) for plan in candidates],
+                    "candidates": [plan_summary(plan, manager) for plan in candidates],
                 },
                 error=True,
             )
         plan = await manager.async_cancel(
             candidates[0].plan_id, manager.notifier.text("reason_cancelled_voice")
         )
-        return llm.ToolResult(data={"cancelled": plan_summary(plan)})
+        return llm.ToolResult(data={"cancelled": plan_summary(plan, manager)})
 
     @staticmethod
     def _candidates(
@@ -385,6 +423,13 @@ class CancelTool(llm.Tool):
             manager.active_plans() if entities is None else manager.plans_for(entities)
         )
         plans = [plan for plan in plans if _visible(hass, llm_context, plan)]
+        # Cancelling a first step also cancels its undo steps.
+        ids = {plan.plan_id for plan in plans}
+        plans = [
+            plan
+            for plan in plans
+            if plan.undo is None or plan.undo.parent_id not in ids
+        ]
         if text := str(args.get("text") or "").strip().casefold():
             plans = [
                 plan

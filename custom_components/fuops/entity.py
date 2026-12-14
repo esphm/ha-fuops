@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
@@ -39,6 +40,11 @@ class FuopsEntity(Entity):
             async_dispatcher_connect(
                 self.hass,
                 f"{SIGNAL_PLANS_UPDATED}_{self.entry.entry_id}",
-                self.async_write_ha_state,
+                self._async_plans_updated,
             )
         )
+
+    @callback
+    def _async_plans_updated(self) -> None:
+        """Write the new state."""
+        self.async_write_ha_state()

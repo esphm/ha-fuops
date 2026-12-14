@@ -12,6 +12,11 @@
       "next_plan": {
         "default": "mdi:timer-outline"
       }
+    },
+    "todo": {
+      "reminders": {
+        "default": "mdi:bell-ring-outline"
+      }
     }
   },
   "services": {

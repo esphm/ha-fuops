@@ -75,17 +75,26 @@ from .models import (
     PlanKind,
     PlanSource,
     PlanState,
+    Trigger,
+    Undo,
+    UndoMode,
 )
 from .notifier import NoticeKind, Notifier, format_time
 from .receivers import Receiver, async_deliver, get_receiver
 from .store import PlanStore
 from .timeparse import ParseOptions
+from .triggers import fires, is_valid
 from .validator import (
     ActionValidator,
     CheckedAction,
     FuopsValidationError,
+    UndoStep,
+    expected_result,
     is_blocked,
+    read_old_value,
+    restore_summary,
     result_matches,
+    same_value,
 )
 
 if TYPE_CHECKING:
@@ -176,6 +185,8 @@ class NewPlan:
     language: str | None = None
     assumptions: tuple[str, ...] = ()
     created_by_name: str | None = None
+    immediate: bool = False
+    """Run now: "for N hours" without a start time."""
 
 
 async def async_wait_for_result(
@@ -230,6 +241,8 @@ class FuopsManager:
         self._unsubs: list[Callable[[], None]] = []
         self._tasks: set[asyncio.Task[None]] = set()
         self._lock = asyncio.Lock()
+        self._tracked: set[str] = set()
+        self._unsub_tracking: CALLBACK_TYPE | None = None
 
     # --- life cycle ---
 
@@ -256,6 +269,8 @@ class FuopsManager:
             if plan.state is PlanState.RUNNING:
                 self._finish(plan, PlanState.UNKNOWN, now)
                 changed.append((plan, NoticeKind.UNKNOWN, {}))
+            elif plan.is_active and plan.trigger is not None and plan.awaits_trigger:
+                self._start_trigger(plan, plan.trigger, now, changed)
             elif plan.is_active:
                 if plan.run_at > now:
                     self._schedule(plan)
@@ -281,6 +296,8 @@ class FuopsManager:
             await self.notifier.async_notify(plan, kind, **extra)
             self._fire_event(plan)
             await self._async_calendar_update(plan)
+        for plan, _kind, _extra in changed:
+            await self._async_settle_undo(plan)
         self._check_all_targets()
         self._unsubs.append(
             async_track_time_interval(
@@ -289,8 +306,36 @@ class FuopsManager:
         )
         self._signal()
 
+    def _start_trigger(
+        self,
+        plan: Plan,
+        trigger: Trigger,
+        now: datetime,
+        changed: list[tuple[Plan, NoticeKind, dict[str, str]]],
+    ) -> None:
+        """Catch a person change made while stopped, or expire, or wait."""
+        state = self.hass.states.get(trigger.entity_id)
+        current = state.state if state else None
+        if fires(trigger, trigger.last_state, current):
+            self._fire_trigger(plan, trigger, current, now)
+        elif trigger.has_expiry and plan.due_utc <= now:
+            plan.reason = self.notifier.text(
+                "reason_trigger_expired", until=format_time(plan.due_utc)
+            )
+            self._finish(plan, PlanState.CANCELLED, now)
+            changed.append((plan, NoticeKind.CANCELLED, {}))
+        else:
+            if is_valid(current):
+                trigger.last_state = current
+            self._schedule(plan)
+
     def grace_for(self, plan: Plan) -> timedelta:
-        """Return how late a plan may still run after a restart."""
+        """Return how late a plan may still run after a restart.
+
+        An undo step always runs: putting things back is still right later.
+        """
+        if plan.undo is not None:
+            return timedelta.max
         return self.settings.reminder_grace if plan.is_reminder else self.settings.grace
 
     async def _async_move_calendar_events(self) -> None:
@@ -301,6 +346,8 @@ class FuopsManager:
         """
         sink = self.calendar_sink
         for plan in self.active_plans():
+            if plan.awaits_trigger:
+                continue
             if plan.calendar_event_uid is None and sink is None:
                 continue
             if sink is not None and plan.calendar_entity_id == sink.entity_id:
@@ -329,6 +376,10 @@ class FuopsManager:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+        if self._unsub_tracking is not None:
+            self._unsub_tracking()
+            self._unsub_tracking = None
+        self._tracked = set()
         for cancel in self._timers.values():
             cancel()
         self._timers.clear()
@@ -364,6 +415,14 @@ class FuopsManager:
             if plan.plan_id != exclude and wanted & set(plan.entity_ids)
         ]
 
+    def undo_steps(self, plan_id: str) -> list[Plan]:
+        """Return the undo steps of a plan made "for N hours"."""
+        return [
+            plan
+            for plan in self.plans.values()
+            if plan.undo is not None and plan.undo.parent_id == plan_id
+        ]
+
     def get(self, plan_id: str) -> Plan:
         """Return a plan or raise."""
         if (plan := self.plans.get(plan_id)) is None:
@@ -375,7 +434,13 @@ class FuopsManager:
     # --- create, cancel, run now ---
 
     def _check_due(self, new: NewPlan) -> datetime:
-        due = dt_util.as_utc(new.due)
+        if new.immediate:
+            return dt_util.utcnow()
+        return self._check_time(new.due)
+
+    @staticmethod
+    def _check_time(value: datetime) -> datetime:
+        due = dt_util.as_utc(value)
         if due < dt_util.utcnow() + MIN_LEAD_TIME:
             raise FuopsValidationError(
                 "too_soon",
@@ -407,11 +472,17 @@ class FuopsManager:
             **fields,
         )
 
-    async def async_create(self, checked: CheckedAction, new: NewPlan) -> Plan:
-        """Save a checked action plan and schedule it."""
+    async def async_create(
+        self,
+        checked: CheckedAction,
+        new: NewPlan,
+        undo_steps: list[UndoStep] | None = None,
+        duration: timedelta | None = None,
+    ) -> Plan:
+        """Save a checked action plan, and its undo steps, and schedule them."""
         due = self._check_due(new)
         for plan in self.active_plans():
-            if (
+            if plan.undo is None and (
                 plan.action == checked.action
                 and sorted(plan.entity_ids)
                 == sorted(t.entity_id for t in checked.targets)
@@ -434,7 +505,27 @@ class FuopsManager:
             expected=checked.expected,
             summary=checked.summary,
         )
-        await self._async_add(plan, checked.warnings)
+        steps: list[Plan] = []
+        if undo_steps and duration is not None:
+            for step in undo_steps:
+                undo_plan = self._new_plan(
+                    new,
+                    due + duration,
+                    action=step.action,
+                    targets=[step.target],
+                    data={},
+                    expected=step.expected,
+                    summary=step.summary,
+                    undo=Undo(
+                        parent_id=plan.plan_id,
+                        duration_s=duration.total_seconds(),
+                        mode=step.mode,
+                        field=step.field,
+                        source=step.source,
+                    ),
+                )
+                steps.append(undo_plan)
+        await self._async_add_all([plan, *steps], checked.warnings)
         return plan
 
     async def async_create_reminder(
@@ -444,15 +535,27 @@ class FuopsManager:
         message: str,
         new: NewPlan,
         warnings: list[str],
+        *,
+        trigger: Trigger | None = None,
     ) -> Plan:
-        """Save a reminder and schedule it."""
-        due = self._check_due(new)
+        """Save a reminder and schedule it.
+
+        A person reminder (``trigger``) has no time: ``new.due`` is its expiry.
+        """
+        if trigger is not None:
+            due = self._check_time(new.due) if trigger.has_expiry else new.due
+        else:
+            due = self._check_due(new)
         for plan in self.active_plans():
             if (
                 plan.is_reminder
                 and plan.receiver_id == receiver.receiver_id
                 and plan.message == message
-                and self._same_minute(plan.due_utc, due)
+                and (
+                    self._same_trigger(plan.trigger, trigger)
+                    if trigger is not None or plan.awaits_trigger
+                    else self._same_minute(plan.due_utc, due)
+                )
             ):
                 raise FuopsValidationError(
                     "duplicate",
@@ -473,27 +576,122 @@ class FuopsManager:
             message=message,
             receiver_id=receiver.receiver_id,
             receiver_name=receiver.name,
+            trigger=trigger,
         )
-        await self._async_add(plan, warnings)
+        await self._async_add_all([plan], warnings)
         return plan
 
-    async def _async_add(self, plan: Plan, warnings: list[str]) -> None:
-        self.plans[plan.plan_id] = plan
+    @staticmethod
+    def _same_trigger(first: Trigger | None, second: Trigger | None) -> bool:
+        if first is None or second is None or first.fired_at is not None:
+            return False
+        return (first.entity_id, first.event, first.zone_entity_id) == (
+            second.entity_id,
+            second.event,
+            second.zone_entity_id,
+        )
+
+    async def _async_add_all(self, plans: list[Plan], warnings: list[str]) -> None:
+        """Save all plans before any of them can run, then schedule them."""
+        for plan in plans:
+            self.plans[plan.plan_id] = plan
         await self._async_save()
-        self._schedule(plan)
+        now = dt_util.utcnow()
+        start_now = [
+            plan for plan in plans if not plan.awaits_trigger and plan.run_at <= now
+        ]
+        for plan in plans:
+            if plan not in start_now:
+                self._schedule(plan)
         if self.calendar_sink is not None:
-            try:
-                plan.calendar_event_uid = await self.calendar_sink.async_add(plan)
-                plan.calendar_entity_id = self.calendar_sink.entity_id
-            except Exception:
-                _LOGGER.exception("Could not add plan %s to the calendar", plan.plan_id)
-                warnings.append(
-                    "The plan is saved, but it could not be added to the calendar"
-                )
-            else:
-                await self._async_save()
+            for plan in plans:
+                if plan.awaits_trigger:
+                    continue
+                try:
+                    plan.calendar_event_uid = await self.calendar_sink.async_add(plan)
+                    plan.calendar_entity_id = self.calendar_sink.entity_id
+                except Exception:
+                    _LOGGER.exception(
+                        "Could not add plan %s to the calendar", plan.plan_id
+                    )
+                    warnings.append(
+                        "The plan is saved, but it could not be added to the calendar"
+                    )
+            await self._async_save()
+        for plan in plans:
+            self._fire_event(plan)
+        self._signal()
+        for plan in start_now:
+            self._start_run(plan.plan_id)
+
+    async def async_reschedule(
+        self, plan_id: str, due: datetime, when_text: str
+    ) -> Plan:
+        """Move an active plan to a new time."""
+        plan = self._get_active(plan_id)
+        if plan.awaits_trigger or plan.undo is not None or self.undo_steps(plan_id):
+            raise FuopsValidationError(
+                "cannot_move",
+                "This plan has no time of its own and cannot be moved",
+                plan_id=plan_id,
+            )
+        plan.due_utc = self._check_time(due)
+        plan.when_text = when_text
+        plan.state = PlanState.SCHEDULED
+        plan.next_attempt_utc = None
+        self._schedule(plan)
+        await self._async_save()
+        self.notifier.dismiss(plan_id)
+        await self._async_move_event(plan)
         self._fire_event(plan)
         self._signal()
+        return plan
+
+    async def async_update_reminder(
+        self, plan_id: str, title: str, message: str, receiver: Receiver
+    ) -> Plan:
+        """Change the text or the receiver of an active reminder."""
+        plan = self._get_active(plan_id)
+        if not plan.is_reminder:
+            raise FuopsValidationError(
+                "not_a_reminder", f"Plan {plan_id} is not a reminder", plan_id=plan_id
+            )
+        plan.title = plan.summary = title
+        plan.message = message
+        plan.receiver_id = receiver.receiver_id
+        plan.receiver_name = receiver.name
+        await self._async_save()
+        ir.async_delete_issue(
+            self.hass, DOMAIN, f"{ISSUE_TARGET_MISSING}_{plan.plan_id}"
+        )
+        await self._async_calendar_update(plan)
+        self._signal()
+        return plan
+
+    def _get_active(self, plan_id: str) -> Plan:
+        plan = self.get(plan_id)
+        if not plan.is_active:
+            raise FuopsValidationError(
+                "plan_not_active",
+                f"Plan {plan_id} is {plan.state.value}",
+                plan_id=plan_id,
+                state=plan.state.value,
+            )
+        return plan
+
+    async def _async_move_event(self, plan: Plan) -> None:
+        """Put a moved plan's event in the mirrored calendar at its new time."""
+        sink = self.calendar_sink
+        if sink is None or plan.calendar_entity_id not in (None, sink.entity_id):
+            return
+        try:
+            if plan.calendar_event_uid is not None:
+                await sink.async_remove(plan)
+            plan.calendar_event_uid = await sink.async_add(plan)
+            plan.calendar_entity_id = sink.entity_id
+        except Exception:
+            _LOGGER.exception("Could not move plan %s in the calendar", plan.plan_id)
+        await self._async_save()
 
     async def async_cancel(
         self,
@@ -531,6 +729,7 @@ class FuopsManager:
             await self._async_save()
         else:
             await self._async_calendar_update(plan, removed=True)
+        await self._async_settle_undo(plan)
         self._signal()
         return plan
 
@@ -559,13 +758,22 @@ class FuopsManager:
                 state=plan.state.value,
             )
         self._cancel_timer(plan_id)
-        await self._start_run(plan_id)
+        if plan.trigger is not None and plan.awaits_trigger:
+            self._fire_trigger(plan, plan.trigger, None, dt_util.utcnow())
+        else:
+            await self._start_run(plan_id)
         return plan
 
     # --- running ---
 
     def _schedule(self, plan: Plan) -> None:
         self._cancel_timer(plan.plan_id)
+        if (
+            plan.trigger is not None
+            and plan.awaits_trigger
+            and not plan.trigger.has_expiry
+        ):
+            return  # Waits for the person only.
         self._timers[plan.plan_id] = async_track_point_in_utc_time(
             self.hass, partial(self._fire, plan.plan_id), plan.run_at
         )
@@ -589,6 +797,20 @@ class FuopsManager:
 
     async def _async_run(self, plan_id: str) -> None:
         """Run a plan once, check the result and plan a retry if needed."""
+        waiting = self.plans.get(plan_id)
+        if waiting is not None and waiting.is_active:
+            if waiting.awaits_trigger:
+                # The expiry of a person reminder that was never triggered.
+                await self.async_cancel(
+                    plan_id,
+                    self.notifier.text(
+                        "reason_trigger_expired", until=format_time(waiting.due_utc)
+                    ),
+                    notify=True,
+                )
+                return
+            if self._waits_for_first_step(waiting):
+                return
         async with self._lock:
             plan = self.plans.get(plan_id)
             if plan is None or not plan.is_active:
@@ -653,6 +875,7 @@ class FuopsManager:
             )
         self._fire_event(plan)
         await self._async_calendar_update(plan)
+        await self._async_settle_undo(plan)
         self._signal()
 
     async def _async_attempt(
@@ -680,6 +903,13 @@ class FuopsManager:
             self.validator.check_schema(plan.action, plan.entity_ids, plan.data)
         except FuopsValidationError as err:
             return AttemptResult.ERROR, err.message, False
+        if plan.undo is not None and not plan.undo.captured:
+            return (
+                AttemptResult.ERROR,
+                self.notifier.text("error_nothing_read"),
+                False,
+            )
+        await self._async_read_old_state(plan)
 
         context = Context(user_id=plan.created_by_user_id, parent_id=plan.context_id)
         try:
@@ -781,6 +1011,153 @@ class FuopsManager:
             self.hass, DOMAIN, f"{ISSUE_TARGET_MISSING}_{plan.plan_id}"
         )
 
+    # --- "for N hours": undo steps ---
+
+    def _waits_for_first_step(self, plan: Plan) -> bool:
+        """Return True if an undo step must wait for (or skip) its first step.
+
+        It runs after the first step succeeded, or ended unknown after the old
+        state was read. Otherwise the first step decides (and cancels it).
+        """
+        if plan.undo is None or (parent := self.plans.get(plan.undo.parent_id)) is None:
+            return False
+        return parent.state not in (PlanState.SUCCEEDED, PlanState.UNKNOWN)
+
+    async def _async_read_old_state(self, parent: Plan) -> None:
+        """Read what each undo step will put back, just before the first step."""
+        changed = False
+        for step in self.undo_steps(parent.plan_id):
+            undo = step.undo
+            if undo is None or not step.is_active or undo.captured:
+                continue
+            target = step.targets[0]
+            name = target.name or target.entity_id
+            state = self.hass.states.get(target.entity_id)
+            if undo.mode is UndoMode.ON_OFF:
+                if parent.expected is not None and result_matches(
+                    parent.expected, state
+                ):
+                    await self.async_cancel(
+                        step.plan_id,
+                        self.notifier.text("reason_nothing_to_undo", entity=name),
+                    )
+                    continue
+            else:
+                value = read_old_value(step.domain, undo.source or "state", state)
+                if value is None:
+                    await self.async_cancel(
+                        step.plan_id,
+                        self.notifier.text("reason_undo_unreadable", entity=name),
+                        notify=True,
+                    )
+                    continue
+                if undo.field in parent.data and same_value(
+                    value, parent.data[undo.field]
+                ):
+                    await self.async_cancel(
+                        step.plan_id,
+                        self.notifier.text("reason_nothing_to_undo", entity=name),
+                    )
+                    continue
+                step.data = {str(undo.field): value}
+                try:
+                    self.validator.check_schema(step.action, step.entity_ids, step.data)
+                except FuopsValidationError as err:
+                    await self.async_cancel(step.plan_id, err.message, notify=True)
+                    continue
+                step.expected = expected_result(step.domain, step.service, step.data)
+                step.summary = restore_summary(target, undo.field, value)
+            undo.captured = True
+            changed = True
+        if changed:
+            await self._async_save()
+            self._signal()
+
+    async def _async_settle_undo(self, parent: Plan) -> None:
+        """After the first step: time the undo steps, or cancel them."""
+        steps = [step for step in self.undo_steps(parent.plan_id) if step.is_active]
+        if not steps or parent.is_active or parent.state is PlanState.RUNNING:
+            return
+        if parent.state is PlanState.SUCCEEDED:
+            done = parent.finished_at or dt_util.utcnow()
+            for step in steps:
+                if step.undo is None:
+                    continue
+                due = done + timedelta(seconds=step.undo.duration_s)
+                moved = abs(due - step.due_utc) >= timedelta(minutes=1)
+                step.due_utc = due
+                self._schedule(step)
+                if moved:
+                    await self._async_move_event(step)
+            await self._async_save()
+            return
+        for step in steps:
+            if (
+                parent.state is PlanState.UNKNOWN
+                and step.undo is not None
+                and step.undo.captured
+            ):
+                self._schedule(step)  # Put back what may have changed.
+                continue
+            await self.async_cancel(
+                step.plan_id,
+                self.notifier.text("reason_first_step", summary=parent.summary),
+            )
+
+    # --- person reminders ---
+
+    def _fire_trigger(
+        self, plan: Plan, trigger: Trigger, state: str | None, now: datetime
+    ) -> None:
+        """Send a person reminder now."""
+        trigger.fired_at = now
+        if is_valid(state):
+            trigger.last_state = state
+        plan.due_utc = now
+        self._cancel_timer(plan.plan_id)
+        self._start_run(plan.plan_id)
+
+    @callback
+    def _update_tracking(self) -> None:
+        """Follow the people that active person reminders wait for."""
+        wanted = {
+            plan.trigger.entity_id
+            for plan in self.plans.values()
+            if plan.is_active and plan.trigger is not None and plan.awaits_trigger
+        }
+        if wanted == self._tracked:
+            return
+        if self._unsub_tracking is not None:
+            self._unsub_tracking()
+            self._unsub_tracking = None
+        self._tracked = wanted
+        if wanted:
+            self._unsub_tracking = async_track_state_change_event(
+                self.hass, sorted(wanted), self._async_person_changed
+            )
+
+    @callback
+    def _async_person_changed(self, event: Event[EventStateChangedData]) -> None:
+        new_state = event.data["new_state"]
+        new = new_state.state if new_state else None
+        changed = False
+        for plan in list(self.plans.values()):
+            trigger = plan.trigger
+            if (
+                trigger is None
+                or not plan.is_active
+                or not plan.awaits_trigger
+                or trigger.entity_id != event.data["entity_id"]
+            ):
+                continue
+            if fires(trigger, trigger.last_state, new):
+                self._fire_trigger(plan, trigger, new, dt_util.utcnow())
+            elif is_valid(new) and new != trigger.last_state:
+                trigger.last_state = new
+                changed = True
+        if changed:
+            self.entry.async_create_task(self.hass, self._async_save())
+
     # --- targets: renames and removals ---
 
     def _missing_targets(self, plan: Plan) -> list[str]:
@@ -824,6 +1201,9 @@ class FuopsManager:
                     if target.entity_id == old:
                         target.entity_id = new
                         renamed = True
+                if plan.trigger is not None and plan.trigger.entity_id == old:
+                    plan.trigger.entity_id = new
+                    renamed = True
             if renamed:
                 self.entry.async_create_task(self.hass, self._async_save())
                 self._signal()
@@ -840,7 +1220,13 @@ class FuopsManager:
 
     def _check_all_targets(self) -> None:
         for plan in self.active_plans():
-            if plan.is_reminder:
+            if (
+                plan.trigger is not None
+                and plan.awaits_trigger
+                and self.hass.states.get(plan.trigger.entity_id) is None
+            ):
+                self._report_missing(plan, plan.trigger.entity_id, person=True)
+            elif plan.is_reminder:
                 if (
                     get_receiver(self.entry, plan.receiver_id, plan.receiver_name)
                     is None
@@ -849,8 +1235,13 @@ class FuopsManager:
             elif missing := self._missing_targets(plan):
                 self._report_missing(plan, ", ".join(missing))
 
-    def _report_missing(self, plan: Plan, entity: str) -> None:
+    def _report_missing(self, plan: Plan, entity: str, *, person: bool = False) -> None:
         """Raise a Repairs issue and a notification right away."""
+        key = ISSUE_TARGET_MISSING
+        if person:
+            key = "person_missing"
+        elif plan.is_reminder:
+            key = "receiver_missing"
         ir.async_create_issue(
             self.hass,
             DOMAIN,
@@ -860,18 +1251,20 @@ class FuopsManager:
             is_fixable=True,
             is_persistent=False,
             severity=ir.IssueSeverity.WARNING,
-            translation_key="receiver_missing"
-            if plan.is_reminder
-            else ISSUE_TARGET_MISSING,
+            translation_key=key,
             translation_placeholders={
                 "summary": plan.summary,
                 "entity": entity,
-                "due": format_time(plan.run_at),
+                "due": self.notifier.due_text(plan),
             },
         )
         self.entry.async_create_task(
             self.hass,
-            self.notifier.async_notify(plan, NoticeKind.TARGET_MISSING, entity=entity),
+            self.notifier.async_notify(
+                plan,
+                NoticeKind.PERSON_MISSING if person else NoticeKind.TARGET_MISSING,
+                entity=entity,
+            ),
         )
 
     # --- calendar, events, cleanup ---
@@ -907,7 +1300,7 @@ class FuopsManager:
                 "entity_id": plan.entity_ids[0] if plan.entity_ids else None,
                 "entity_ids": plan.entity_ids,
                 "summary": plan.summary,
-                "due": plan.due_utc.isoformat(),
+                "due": None if plan.awaits_trigger else plan.due_utc.isoformat(),
                 "reason": plan.reason,
                 "receiver": plan.receiver_name,
             },
@@ -936,6 +1329,8 @@ class FuopsManager:
         await self.store.async_save(self.plans)
 
     def _signal(self) -> None:
+        if self.started:
+            self._update_tracking()
         async_dispatcher_send(
             self.hass, f"{SIGNAL_PLANS_UPDATED}_{self.entry.entry_id}"
         )

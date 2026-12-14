@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from dataclasses import dataclass, field
+from functools import cache
+import importlib
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from unittest.mock import patch
 
@@ -35,6 +38,30 @@ EXPOSED = (
     "script.noop",
     "fake.device",
 )
+
+
+@cache
+def _importable_base_components() -> dict[str, ModuleType]:
+    """Return the base components whose requirements the test image has.
+
+    Loading the to-do component's services.yaml imports every base component
+    (assist_satellite needs tts, ffmpeg, hassio, ...), which a full Home
+    Assistant has but the test image does not.
+    """
+    modules: dict[str, ModuleType] = {}
+    for name in ("calendar", "climate", "cover", "fan", "light", "notify", "todo"):
+        try:
+            modules[name] = importlib.import_module(f"homeassistant.components.{name}")
+        except ImportError:  # pragma: no cover - depends on the image
+            continue
+    return modules
+
+
+@pytest.fixture(autouse=True)
+def base_components() -> Generator[None]:
+    """Validate service files against the importable base components only."""
+    with patch.object(service, "_base_components", _importable_base_components):
+        yield
 
 
 @pytest.fixture(autouse=True)

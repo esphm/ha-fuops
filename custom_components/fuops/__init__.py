@@ -49,8 +49,8 @@ type FuopsConfigEntry = ConfigEntry[FuopsRuntimeData]
 def platforms_for(entry: ConfigEntry[FuopsRuntimeData]) -> list[Platform]:
     """Return the platforms: the own calendar only when not mirroring."""
     if entry.data.get(CONF_CALENDAR_MODE) == CALENDAR_MODE_MIRROR:
-        return [Platform.SENSOR]
-    return [Platform.CALENDAR, Platform.SENSOR]
+        return [Platform.SENSOR, Platform.TODO]
+    return [Platform.CALENDAR, Platform.SENSOR, Platform.TODO]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

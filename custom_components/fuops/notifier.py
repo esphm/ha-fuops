@@ -32,6 +32,7 @@ class NoticeKind(StrEnum):
     CANCELLED = "cancelled"
     TARGET_MISSING = "target_missing"
     TIME_CHANGED = "time_changed"
+    PERSON_MISSING = "person_missing"
 
 
 def format_time(value: datetime) -> str:
@@ -67,6 +68,28 @@ class Notifier:
             _LOGGER.warning("Translation %s does not match its placeholders", key)
             return template
 
+    def trigger_text(self, plan: Plan) -> str | None:
+        """Return "when Ola arrives at Home" for a person reminder, else None."""
+        trigger = plan.trigger
+        if trigger is None:
+            return None
+        text = self.text(
+            f"trigger_{trigger.event}",
+            person=trigger.person_name,
+            zone=trigger.zone_name,
+        )
+        if trigger.has_expiry and trigger.fired_at is None:
+            text = self.text(
+                "trigger_until", trigger=text, until=format_time(plan.due_utc)
+            )
+        return text
+
+    def due_text(self, plan: Plan) -> str:
+        """Return when a plan is due, or the person event it waits for."""
+        if plan.awaits_trigger:
+            return self.trigger_text(plan) or ""
+        return format_time(plan.run_at)
+
     async def async_plan_placeholders(self, plan: Plan) -> dict[str, str]:
         """Return the placeholders every plan notification can use."""
         by = plan.created_by_name or ""
@@ -78,7 +101,9 @@ class Notifier:
             by = user.name or ""
         return {
             "summary": plan.summary,
-            "due": format_time(plan.due_utc),
+            "due": self.due_text(plan)
+            if plan.awaits_trigger
+            else format_time(plan.due_utc),
             "created": format_time(plan.created_at),
             "by": by or self.text("unknown_user"),
             "phrase": plan.utterance or plan.when_text,

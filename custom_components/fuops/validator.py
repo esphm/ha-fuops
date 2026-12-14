@@ -31,7 +31,7 @@ from homeassistant.helpers import entity_registry as er, intent, service
 import probatio
 
 from .const import ALWAYS_BLOCKED_DOMAINS, SENT_ONLY_DOMAINS
-from .models import Expected, Target
+from .models import Expected, Target, UndoMode
 
 ACTION_RE = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
@@ -95,6 +95,27 @@ STATE_RESULTS = {
     "close_valve": ["closed", "closing"],
 }
 NOT_ON = [STATE_OFF, STATE_UNAVAILABLE, STATE_UNKNOWN]
+# "For N hours": actions with an opposite action.
+OPPOSITES = {
+    "turn_on": "turn_off",
+    "turn_off": "turn_on",
+    "open_cover": "close_cover",
+    "close_cover": "open_cover",
+    "open_valve": "close_valve",
+    "close_valve": "open_valve",
+}
+# "For N hours": actions whose old value is read back and set again:
+# action → (data key, where the old value is: "state" or an attribute).
+RESTORABLE = {
+    "select_option": ("option", "state"),
+    "set_hvac_mode": ("hvac_mode", "state"),
+    "set_value": ("value", "state"),
+    **{
+        name: (field, attribute)
+        for name, (field, attribute) in ATTRIBUTE_RESULTS.items()
+    },
+}
+NUMERIC_VALUE_DOMAINS = frozenset({"input_number", "number"})
 
 
 class FuopsValidationError(Exception):
@@ -130,6 +151,19 @@ class TargetQuery:
     floor: str | None = None
     domains: list[str] = field(default_factory=list)
     device_classes: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class UndoStep:
+    """The undo step for one target of a plan made "for N hours"."""
+
+    target: Target
+    action: str
+    expected: Expected | None
+    summary: str
+    mode: UndoMode
+    field: str | None = None
+    source: str | None = None
 
 
 @dataclass(slots=True)
@@ -417,6 +451,74 @@ class ActionValidator:
         )
 
 
+async def async_undo_steps(
+    validator: ActionValidator, checked: CheckedAction
+) -> list[UndoStep]:
+    """Return one undo step per target, or raise if the action cannot be undone."""
+    domain, name = split_action(checked.action)
+    hass = validator.hass
+    if domain not in SENT_ONLY_DOMAINS and (opposite := OPPOSITES.get(name)):
+        if hass.services.has_service(domain, opposite) and not (
+            is_blocked(f"{domain}.{opposite}", validator.blocked)
+        ):
+            description = await validator.async_description(domain, opposite)
+            return [
+                UndoStep(
+                    target=target,
+                    action=f"{domain}.{opposite}",
+                    expected=expected_result(domain, opposite, {}),
+                    summary=summarize(
+                        description, f"{domain}.{opposite}", [target], {}
+                    ),
+                    mode=UndoMode.ON_OFF,
+                )
+                for target in checked.targets
+            ]
+    elif domain not in SENT_ONLY_DOMAINS and name in RESTORABLE:
+        field_name, source = RESTORABLE[name]
+        if set(checked.data) == {field_name}:
+            return [
+                UndoStep(
+                    target=target,
+                    action=checked.action,
+                    expected=None,
+                    summary=restore_summary(target, field_name, None),
+                    mode=UndoMode.VALUE,
+                    field=field_name,
+                    source=source,
+                )
+                for target in checked.targets
+            ]
+    raise FuopsValidationError(
+        "no_undo",
+        f"{checked.action} cannot be undone afterwards, so it cannot be planned "
+        "for a while",
+        action=checked.action,
+    )
+
+
+def restore_summary(target: Target, field_name: str | None, value: Any) -> str:
+    """Return an English one-liner like "Put back: House mode (option=Home)"."""
+    text = f"Put back: {target.name or target.entity_id}"
+    if field_name is not None and value is not None:
+        text += f" ({field_name}={value})"
+    return text
+
+
+def read_old_value(domain: str, source: str, state: State | None) -> Any:
+    """Return the value to put back, or None if it cannot be read."""
+    if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+        return None
+    if source != "state":
+        return state.attributes.get(source)
+    if domain in NUMERIC_VALUE_DOMAINS:
+        try:
+            return float(state.state)
+        except ValueError:
+            return None
+    return state.state
+
+
 def _entity_filters(description: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Return the entity filters of an action's target, or [] if it has none."""
     target = description.get("target")
@@ -565,13 +667,14 @@ def result_matches(expected: Expected, state: State | None) -> bool:
     if expected.not_states is not None:
         return state.state not in expected.not_states
     if expected.attribute == "state":
-        return _same_value(state.state, expected.value)
+        return same_value(state.state, expected.value)
     if expected.attribute is not None:
-        return _same_value(state.attributes.get(expected.attribute), expected.value)
+        return same_value(state.attributes.get(expected.attribute), expected.value)
     return True
 
 
-def _same_value(actual: Any, expected: Any) -> bool:
+def same_value(actual: Any, expected: Any) -> bool:
+    """Return True if two state values are the same (numbers within rounding)."""
     if isinstance(expected, int | float) and not isinstance(expected, bool):
         try:
             return math.isclose(float(actual), float(expected), abs_tol=1e-6)

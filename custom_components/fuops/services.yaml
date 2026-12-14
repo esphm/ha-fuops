@@ -3,10 +3,13 @@ schedule:
     entity: {}
   fields:
     when:
-      required: true
       example: "i morgen klokka halv fire"
       selector:
         text:
+    duration:
+      example: "02:00:00"
+      selector:
+        duration:
     action:
       required: true
       example: "climate.set_hvac_mode"
@@ -24,7 +27,6 @@ schedule:
 remind:
   fields:
     when:
-      required: true
       example: "i morgen klokka åtte"
       selector:
         text:
@@ -39,6 +41,30 @@ remind:
         text:
     receiver:
       example: "Kari"
+      selector:
+        text:
+    person:
+      example: "person.kari"
+      selector:
+        entity:
+          filter:
+            domain: person
+    event:
+      example: "arrive"
+      selector:
+        select:
+          options:
+            - arrive
+            - leave
+          translation_key: event
+    zone:
+      example: "zone.home"
+      selector:
+        entity:
+          filter:
+            domain: zone
+    until:
+      example: "i dag"
       selector:
         text:
     language:

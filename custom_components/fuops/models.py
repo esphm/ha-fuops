@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
 from homeassistant.util import dt as dt_util
+
+# The due time of a person reminder without an expiry: never reached.
+NO_EXPIRY = datetime(9000, 1, 1, tzinfo=UTC)
 
 
 class PlanState(StrEnum):
@@ -96,6 +99,56 @@ class Expected:
     value: Any = None
 
 
+class TriggerEvent(StrEnum):
+    """What a person does to send a person reminder."""
+
+    ARRIVE = "arrive"
+    LEAVE = "leave"
+
+
+class UndoMode(StrEnum):
+    """How an undo step puts back what the first step changed."""
+
+    ON_OFF = "on_off"
+    """Run the opposite action (turn_off after turn_on), if the state changed."""
+
+    VALUE = "value"
+    """Run the same action with the value read just before the first step."""
+
+
+@dataclass(slots=True)
+class Undo:
+    """An undo step of a plan made "for N hours" (only on the undo step)."""
+
+    parent_id: str
+    duration_s: float
+    mode: UndoMode
+    field: str | None = None
+    """VALUE: the data key to put back, like ``option``."""
+    source: str | None = None
+    """VALUE: where the old value is read: ``state`` or an attribute name."""
+    captured: bool = False
+    """The old state was read, just before the first step ran."""
+
+
+@dataclass(slots=True)
+class Trigger:
+    """A person reminder: sent when a person arrives at or leaves a zone."""
+
+    entity_id: str
+    """The person entity."""
+    event: TriggerEvent
+    zone_entity_id: str
+    zone_state: str
+    """The person's state in that zone: ``home`` or the zone's name."""
+    person_name: str
+    zone_name: str
+    last_state: str | None = None
+    """The person's last known state, to catch changes while stopped."""
+    has_expiry: bool = False
+    fired_at: datetime | None = None
+
+
 @dataclass(slots=True)
 class Plan:
     """A planned action."""
@@ -134,6 +187,15 @@ class Plan:
     """Name of the person who made the plan, for the calendar and notifications."""
     calendar_entity_id: str | None = None
     """The external calendar that holds ``calendar_event_uid``."""
+    undo: Undo | None = None
+    """Set on the undo step of a plan made "for N hours"."""
+    trigger: Trigger | None = None
+    """Person reminders: ``due_utc`` is the expiry until the trigger fires."""
+
+    @property
+    def awaits_trigger(self) -> bool:
+        """Return True for a person reminder that has not fired yet."""
+        return self.trigger is not None and self.trigger.fired_at is None
 
     @property
     def is_reminder(self) -> bool:
@@ -219,12 +281,37 @@ class Plan:
             "receiver_name": self.receiver_name,
             "created_by_name": self.created_by_name,
             "calendar_entity_id": self.calendar_entity_id,
+            "undo": None
+            if self.undo is None
+            else {
+                "parent_id": self.undo.parent_id,
+                "duration_s": self.undo.duration_s,
+                "mode": self.undo.mode.value,
+                "field": self.undo.field,
+                "source": self.undo.source,
+                "captured": self.undo.captured,
+            },
+            "trigger": None
+            if self.trigger is None
+            else {
+                "entity_id": self.trigger.entity_id,
+                "event": self.trigger.event.value,
+                "zone_entity_id": self.trigger.zone_entity_id,
+                "zone_state": self.trigger.zone_state,
+                "person_name": self.trigger.person_name,
+                "zone_name": self.trigger.zone_name,
+                "last_state": self.trigger.last_state,
+                "has_expiry": self.trigger.has_expiry,
+                "fired_at": _iso(self.trigger.fired_at),
+            },
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Plan:
         """Create a plan from stored data."""
         expected = data.get("expected")
+        undo = data.get("undo")
+        trigger = data.get("trigger")
         return cls(
             plan_id=data["plan_id"],
             created_at=_parse(data["created_at"]),
@@ -275,6 +362,29 @@ class Plan:
             receiver_name=data.get("receiver_name"),
             created_by_name=data.get("created_by_name"),
             calendar_entity_id=data.get("calendar_entity_id"),
+            undo=None
+            if undo is None
+            else Undo(
+                parent_id=undo["parent_id"],
+                duration_s=float(undo["duration_s"]),
+                mode=UndoMode(undo["mode"]),
+                field=undo.get("field"),
+                source=undo.get("source"),
+                captured=bool(undo.get("captured", False)),
+            ),
+            trigger=None
+            if trigger is None
+            else Trigger(
+                entity_id=trigger["entity_id"],
+                event=TriggerEvent(trigger["event"]),
+                zone_entity_id=trigger["zone_entity_id"],
+                zone_state=trigger["zone_state"],
+                person_name=trigger.get("person_name") or trigger["entity_id"],
+                zone_name=trigger.get("zone_name") or trigger["zone_entity_id"],
+                last_state=trigger.get("last_state"),
+                has_expiry=bool(trigger.get("has_expiry", False)),
+                fired_at=_parse_optional(trigger.get("fired_at")),
+            ),
         )
 
 

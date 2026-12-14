@@ -33,6 +33,7 @@ class _VersionedStore(Store[dict[str, Any]]):
             # 1.2 adds reminders: every older plan is an action.
             for plan in old_data.get("plans", []):
                 plan.setdefault("kind", "action")
+        # 1.3 adds the optional "undo" and "trigger" fields: nothing to change.
         return old_data
 
 

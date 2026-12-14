@@ -5,6 +5,30 @@ All notable changes to this project are documented in this file. The project use
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- **To-do list `todo.fuops_reminders`** with every reminder. Add an item with a
+  due date and time to plan a reminder ("Kari: …" sends it to Kari; the
+  description is the message). Change the time to move it, rename it to change
+  the text, tick it off or delete it to cancel it. Sent and ended reminders are
+  completed items.
+- **For a while:** `fuops.schedule` and `fuops__schedule` take a `duration`
+  ("to timer", or 02:00:00). The action is undone afterwards: on/off and
+  open/close get the opposite action, and an option, mode, number or temperature
+  is put back as it was. Without `when`, the first step runs now.
+- **Person reminders:** `fuops.remind` and `fuops__remind` take `person`,
+  `event` (`arrive`/`leave`), `zone` (default home) and `until` instead of
+  `when`: "minn meg på pakken når jeg kommer hjem".
+
+### Changed
+
+- The plan store is version 1.3 (new optional fields; older stores load as
+  before). A test now loads a store written by v0.2.1.
+- `when` is optional in `fuops.schedule` (with a `duration`) and in
+  `fuops.remind` (for person reminders).
+
 ## [0.2.1] - 2026-12-06
 
 Fixes from a full review. No changes needed after updating.
@@ -110,7 +134,8 @@ First release.
 - Brand icon and logo (`brand/`), rendered from `brand-src/` with
   `scripts/render-brand.py`.
 
-[Unreleased]: https://github.com/esphm/ha-fuops/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/esphm/ha-fuops/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/esphm/ha-fuops/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/esphm/ha-fuops/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/esphm/ha-fuops/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/esphm/ha-fuops/releases/tag/v0.1.0

@@ -114,7 +114,7 @@ class PlannedActionsCalendar(FuopsEntity, CalendarEntity):
             (
                 plan
                 for plan in self.manager.plans.values()
-                if plan.state is not PlanState.CANCELLED
+                if plan.state is not PlanState.CANCELLED and not plan.awaits_trigger
             ),
             key=lambda plan: plan.due_utc,
         )
@@ -122,7 +122,7 @@ class PlannedActionsCalendar(FuopsEntity, CalendarEntity):
     @property
     def event(self) -> CalendarEvent | None:
         """Return the next active plan."""
-        plans = self.manager.active_plans()
+        plans = [p for p in self.manager.active_plans() if not p.awaits_trigger]
         return plan_event(self.manager.notifier, plans[0]) if plans else None
 
     async def async_get_events(

@@ -45,6 +45,16 @@ itself, its texts and its tools are in English, and other languages can be added
   companion app, ntfy, any notify entity or action, or your own script. Reminders
   survive restarts too; one that was due while Home Assistant was down is still
   sent, marked as delayed, within its own grace period.
+- **For a while.** "Slå på varmeovnen i to timer": FUOPS runs the action, and
+  undoes it afterwards. On/off and open/close get the opposite action (only if
+  the state really changed); an option, a mode, a number or a temperature is put
+  back as it was just before.
+- **Person reminders.** "Minn meg på pakken når jeg kommer hjem": sent when a
+  person arrives at or leaves a zone (home by default), optionally only until a
+  given time. Changes while Home Assistant was stopped are caught at startup.
+- **To-do list.** All reminders in a to-do list: add an item with a due time to
+  plan a reminder ("Kari: …" sends it to Kari), change the time to move it, tick
+  it off or delete it to cancel it.
 - **Calendar.** Plans show up in their own calendar, or in a calendar you already
   have. Delete the event to cancel the plan.
 - **Voice tools for any AI agent** that uses Home Assistant's Assist API. Only
@@ -123,8 +133,8 @@ conversation agent that has it enabled can use them, with no extra setup:
 
 | Tool | What it does |
 |---|---|
-| `fuops__schedule` | Plans an action. The agent passes your time words unchanged (`when`), the action and the target. FUOPS reads the time itself; the agent never does date arithmetic. |
-| `fuops__remind` | Plans a reminder: your time words, what to remind about, and optionally another person's receiver. |
+| `fuops__schedule` | Plans an action. The agent passes your time words unchanged (`when`), the action and the target, and for "i to timer" the `duration`. FUOPS reads the time itself; the agent never does date arithmetic. |
+| `fuops__remind` | Plans a reminder: your time words, or a `person` and `event` (arrive/leave) with an optional `zone` and `until`; what to remind about; and optionally another person's receiver. |
 | `fuops__list` | Lists planned actions and reminders, optionally for a device or area. |
 | `fuops__cancel` | Cancels one plan, also a reminder by its words ("avlys påminnelsen om søppelet"). If several match, nothing is cancelled and the agent asks which one. |
 
@@ -135,9 +145,11 @@ agent still picks the built-in tool, add this to its instructions:
 
 ```text
 For any request to do something later or at a future time, always use
-fuops__schedule and pass the user's time words unchanged. For a request to be
-reminded, use fuops__remind the same way. Never use intent__schedule_command or
-timers to run commands later.
+fuops__schedule and pass the user's time words unchanged; for "for N hours" also
+pass the duration words in `duration`. For a request to be reminded, use
+fuops__remind the same way; for "when I get home" give `person` and `event`
+instead of `when`. Never use intent__schedule_command or timers to run commands
+later.
 ```
 
 **"Prefer handling commands locally".** With this pipeline setting, Home
@@ -160,6 +172,10 @@ Examples (Norwegian):
 | Minn meg på å ta ut søppelet om 15 minutter | a reminder to your receiver in 15 minutes |
 | Påminnelse om tannlegen på fredag klokka ni | a reminder, Friday 09:00 |
 | Minn Kari på å lade telefonen klokka ti i kveld | a reminder to the receiver "Kari", today 22:00 |
+| Slå på varmeovnen i to timer | `turn_on` now, `turn_off` in two hours |
+| Sett gjestemodus i morgen klokka tre i fire timer | `select_option` tomorrow 15:00, the old option back at 19:00 |
+| Minn meg på pakken når jeg kommer hjem | a reminder the next time you arrive home |
+| Minn Kari på å kjøpe melk når hun drar fra jobben i dag | a reminder when Kari leaves the zone "Jobb", dropped at midnight |
 | Hva er planlagt? / Avlys varmepumpa i morgen | `fuops__list` / `fuops__cancel` |
 
 Make sure the devices are **exposed** to Assist (**Settings** → **Voice
@@ -198,8 +214,8 @@ Try any phrase with **Developer tools** → **Actions** → `fuops.parse_time`.
 
 | Action | Response | Use |
 |---|---|---|
-| `fuops.schedule` | the plan | Plan an action. Any entity the calling user may control; `target` can be entities, devices, areas, floors or labels. |
-| `fuops.remind` | the reminder | Plan a reminder: `when`, `message`, optional `title` and `receiver` (name). |
+| `fuops.schedule` | the plan | Plan an action. Any entity the calling user may control; `target` can be entities, devices, areas, floors or labels. Optional `duration` (a phrase like "to timer", or a duration) undoes it afterwards; leave out `when` to start now. |
+| `fuops.remind` | the reminder | Plan a reminder: `when`, or `person` + `event` (`arrive`/`leave`) + optional `zone` and `until`; `message`, optional `title` and `receiver` (name). |
 | `fuops.cancel` | the cancelled plans | Cancel by `plan_id`, or every active plan for an `entity_id`. |
 | `fuops.list` | active plans | Optionally for one entity. |
 | `fuops.parse_time` | the time | Shows what a phrase means, plans nothing. |
@@ -221,7 +237,9 @@ data:
 
 The response has `plan_id`, `due`, `due_text`, `summary`, `assumptions` (like
 `daytime_rule`), `warnings` (like "the device is unavailable right now") and other
-active plans for the same entities. A rejected request raises an error with a
+active plans for the same entities. With a `duration`, `undo` lists the undo
+steps (one per entity). A person reminder has `due: null`, a `due_text` like
+"when Ola arrives at Home" and a `trigger`. A rejected request raises an error with a
 clear message, and nothing is saved.
 
 ## Entities
@@ -230,7 +248,8 @@ clear message, and nothing is saved.
 |---|---|
 | `calendar.fuops_planned_actions` | The FUOPS calendar (when chosen in setup; the entity ID follows the name you gave it). |
 | `sensor.fuops_active_plans` | Number of active plans; attribute `plans` lists the next 20. |
-| `sensor.fuops_next_plan` | When the next plan runs; attribute `summary`. |
+| `sensor.fuops_next_plan` | When the next plan runs; attribute `summary`. Person reminders have no time and are left out. |
+| `todo.fuops_reminders` | All reminders. Add an item with a due date and time to plan one; "Kari: …" in front sends it to the receiver Kari, the description is the message. Change the time to move it, tick it off or delete it to cancel it. Sent and ended reminders are shown as completed. |
 
 The event `fuops_plan` fires on every state change of a plan (`plan_id`, `kind`
 (`action` or `reminder`), `state`, `action`, `entity_id`, `entity_ids`, `summary`,
@@ -260,13 +279,36 @@ Who may cancel or run a plan with an action: an administrator, the person who
 made it, or someone who may control all its entities. Automations and scripts
 (no user) always may.
 
+**For a while.** A plan with a `duration` is saved as the first step plus one
+undo step per entity, linked to it. Just before the first step runs, FUOPS reads
+what each undo step will put back. If the entity was already like that (the
+heater was already on), the undo step is cancelled, so FUOPS never turns off
+something it did not turn on. The undo step is due the duration after the first
+step actually succeeded. It waits while the first step is retried, and is
+cancelled when the first step fails, is missed or is cancelled. An undo step
+always runs, also long after a restart: putting things back is still right. Cancel
+just the undo step to keep the change.
+
+**Person reminders.** FUOPS follows the person entity. Arriving means its state
+becomes the zone (`home`, or the zone's name); leaving means it was the zone and
+becomes something else. `unknown` and `unavailable` are ignored. The last known
+state is saved, so a change while Home Assistant was stopped is caught at
+startup. A person reminder has no time: it is not in the calendar until it has
+been sent, and `until` drops it (with a notification) if it was not sent by
+then.
+
 ## Limitations
 
 - Time phrases: Norwegian Bokmål only in this version.
 - One-off plans only: no repeating plans and no conditions ("only if nobody is home").
+- Person reminders use person entities and zones only, not other events.
+- "For a while" needs an action with an opposite, or one that sets a single
+  value; scripts, scenes, buttons and toggles cannot be undone. A light turned on
+  with a brightness gets `turn_off`; its old brightness is not put back.
 - Reminders count as done when the receiver accepted the message; FUOPS cannot
   see whether the phone showed it. No snooze or "done" buttons yet.
-- To change a plan's time, cancel it and plan it again.
+- To change the time of a planned action, cancel it and plan it again. Reminders
+  can be moved in the to-do list.
 - Voice can only plan, list and cancel plans for entities exposed to Assist.
   Reminders have no entity, so anyone who can talk to the assistant can list and
   cancel every reminder.

@@ -233,7 +233,11 @@ async def test_tool_schemas_convert_for_agents(
         )
         assert schema["type"] == "object"
         if tool.name == "fuops__schedule":
-            assert schema["required"] == ["when", "action"]
+            assert schema["required"] == ["action"]
+            assert schema["properties"]["duration"]["type"] == "string"
             assert schema["properties"]["data"]["type"] == "object"
             assert schema["properties"]["domain"]["type"] == "array"
             assert "exactly as said" in schema["properties"]["when"]["description"]
+        if tool.name == "fuops__remind":
+            assert schema["required"] == ["message"]
+            assert schema["properties"]["event"]["enum"] == ["arrive", "leave"]

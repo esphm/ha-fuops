@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 TO_REDACT = {"created_by_user_id", "context_id", "utterance"}
 # Reminder texts can be private.
-TO_REDACT_REMINDER = TO_REDACT | {"message", "title", "summary"}
+TO_REDACT_REMINDER = TO_REDACT | {"message", "title", "summary", "person_name"}
 
 
 async def async_get_config_entry_diagnostics(
