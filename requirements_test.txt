@@ -11,3 +11,5 @@ gazetteer-matcher==1.1.0
 hassil==3.13.1
 home-assistant-intents==2026.12.1
 ical==14.3.1
+# habluetooth 10 removed util.recover_adapter, which the test plugin patches.
+habluetooth==7.2.1
